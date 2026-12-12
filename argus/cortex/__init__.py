@@ -3,6 +3,8 @@
 from decimal import Decimal
 import sqlite3
 from pathlib import Path
+from typing import Literal
+from fastapi.responses import FileResponse
 import logging
 import uuid
 from fastapi.responses import JSONResponse
@@ -17,6 +19,7 @@ ORDER BY week"""
 
 
 class Question(BaseModel):
+    language: Literal["en", "fr"] = "en"
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=350)
 
@@ -88,9 +91,30 @@ def create_app(role="director", source=local, withdraw=Path("runs/cortex.withdra
         )
         return response
 
+    @app.get("/")
+    def home():
+        return FileResponse(Path(__file__).with_name("index.html"))
+
     @app.post("/review")
     def review(body: Question):
-        tool = "stock" if body.question == "stockouts" else "trade"
+        q = body.question.casefold()
+        if any(
+            term in q
+            for term in (
+                "promotion",
+                "sales",
+                "profit",
+                "margin",
+                "ventes",
+                "marge",
+                "bénéfice",
+            )
+        ):
+            tool = "trade"
+        elif "stockout" in q or "rupture" in q:
+            tool = "stock"
+        else:
+            raise HTTPException(400, "Choose trade review or stockouts")
         try:
             grants.enforce(role, tool)
         except PermissionDeniedError:
@@ -105,6 +129,11 @@ def create_app(role="director", source=local, withdraw=Path("runs/cortex.withdra
         if tool == "stock":
             result["changes"] = {"stockout_pp": result["changes"]["stockout_pp"]}
             result["owner"] = "Supply Chain"
+        result["origin"] = "SQLite"
+        if body.language == "fr":
+            result["answer"] = (
+                "Comparaison de deux semaines clôturées. Ces écarts ne prouvent pas de lien causal."
+            )
         return result
 
     return app

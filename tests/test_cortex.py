@@ -2,8 +2,10 @@ from fastapi.testclient import TestClient
 from argus.cortex import create_app
 
 
-def ask(question="Did the promotion earn more?", **config):
-    return TestClient(create_app(**config)).post("/review", json={"question": question})
+def ask(question="Did the promotion earn more?", language="en", **config):
+    return TestClient(create_app(**config)).post(
+        "/review", json={"question": question, "language": language}
+    )
 
 
 def test_trade_bridge():
@@ -74,3 +76,13 @@ def test_withdrawal_during_query(tmp_path, caplog):
     assert response.headers["x-decision-id"] in caplog.text
     assert "REVIEW_PRIVATE" not in caplog.text
     assert "changes" not in response.text
+
+
+def test_browser_and_bilingual_review():
+    ui = TestClient(create_app()).get("/")
+    assert ui.status_code == 200 and "Cortex" in ui.text
+    result = ask("La promotion a-t-elle rapporté davantage ?", language="fr").json()
+    assert result["changes"] == ask().json()["changes"]
+    assert "semaines" in result["answer"]
+    assert ask("Quel est le cours de demain ?").status_code == 400
+    assert ask("ruptures de stock", role="operations").status_code == 200

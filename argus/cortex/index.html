@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cortex · Weekly review</title>
+<style>
+*{box-sizing:border-box}body{background:#f0f3f5;color:#132f40;margin:0;font:16px/1.55 system-ui}header{background:#112f40;color:white;border-top:5px solid #dd4547}main,header div{max-width:960px;margin:auto;padding:24px}header div{display:flex;justify-content:space-between;align-items:center}header b{font-size:24px}small{font-size:12px;letter-spacing:.05em}h1{font-size:clamp(30px,5vw,54px);letter-spacing:-.05em;margin:18px 0 0}p{margin-top:6px}form,article{background:white;padding:24px;border-radius:12px;border:1px solid #dae2e7;margin-top:22px}input,button,select{font:inherit;border:1px solid #bdd1d5;background:white;color:inherit;padding:10px;border-radius:7px}input{flex:1;min-width:160px}button{cursor:pointer}button[type=submit]{background:#056659;color:white;padding-inline:24px}button:hover{box-shadow:0 0 0 2px #31a797}button:disabled{opacity:.6}.row{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}#tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-block:18px}section{background:#eaf5f2;padding:16px;border-radius:6px}section strong{font-size:24px;display:block}footer{overflow-wrap:anywhere;color:#466476;font-size:13px}#state{margin-top:18px;color:#87242e}
+</style>
+<header><div><b>Cortex</b><small>DEMO · SYNTHETIC</small><select id="lang" style="color:#173647" aria-label="Language"><option>EN</option><option>FR</option></select></div></header>
+<main><h1 id="title"></h1><p id="intro"></p>
+<form><label for="q" id="label"></label><div class="row"><input required id="q" maxlength="350" autocomplete="off"><button type="submit" id="go"></button></div>
+<div class="row"><button type="button" id="trade"></button><button type="button" id="stock"></button></div></form>
+<div id="state" role="status"></div><article hidden><b id="scope"></b><div id="tiles"></div><p id="note"></p><footer></footer></article></main>
+<script>
+const el=id=>document.getElementById(id), box=document.querySelector('article');
+const txt=(en,fr)=>el('lang').value==='FR'?fr:en;
+function reset(){
+ box.hidden=true;el('state').textContent='';
+ el('title').textContent=txt('Weekly trade review','Bilan commercial hebdomadaire');
+ el('intro').textContent=txt('Ontario · Retail · Office  /  W40 → W41 · 2026','Ontario · Détail · Bureau  /  S40 → S41 · 2026');
+ el('label').textContent=txt('Ask about promotion results or stockouts. Use synthetic questions only.','Question sur la promotion ou les ruptures. Données fictives uniquement.');
+ el('go').textContent=txt('Review','Analyser');
+ el('trade').textContent=txt('Did the promotion earn more?','La promotion a-t-elle rapporté davantage ?');
+ el('stock').textContent=txt('Compare stockouts','Comparer les ruptures de stock');
+ el('q').value=el('trade').textContent;
+}
+el('lang').onchange=reset;reset();
+for(const id of ['trade','stock'])el(id).onclick=()=>{el('q').value=el(id).textContent;el('q').form.requestSubmit()};
+document.querySelector('form').onsubmit=async e=>{
+ e.preventDefault();box.hidden=true;el('tiles').replaceChildren();el('state').textContent='…';
+ document.querySelectorAll('input,button,select').forEach(n=>n.disabled=true);
+ try{
+ const r=await fetch('/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:el('q').value,language:el('lang').value.toLowerCase()})});
+ if(!r.ok)throw Error(r.status===403?txt('Access denied','Accès refusé'):r.status===400?txt('Choose a supported question','Choisissez une question proposée'):txt('Review unavailable','Bilan indisponible'));
+ const x=await r.json();
+ el('scope').textContent=x.scope+' · '+x.weeks.join(' → ');
+ const names={sales_pct:['Sales','Ventes','%'],profit_cad:['Gross profit','Bénéfice brut',' CAD'],margin_bps:['Margin','Marge',' bps'],stockout_pp:['Stockouts','Ruptures',' pp'],sales_effect_cad:['Sales effect','Effet des ventes',' CAD'],rate_effect_cad:['Rate effect','Effet du taux',' CAD']};
+ for(const [k,v] of Object.entries(x.changes)){
+ const s=document.createElement('section'),b=document.createElement('strong'),[a,f,u]=names[k];
+ s.textContent=txt(a,f);b.textContent=v===null?'—':new Intl.NumberFormat(txt('en-CA','fr-CA'),{signDisplay:'exceptZero',maximumFractionDigits:2}).format(v)+u;
+ s.append(b);el('tiles').append(s)}
+ el('note').textContent=x.answer;document.querySelector('footer').textContent=[x.owner,x.release,x.origin,r.headers.get('x-decision-id')].join(' · ');
+ el('state').textContent='';box.hidden=false
+ }catch(err){el('state').textContent=err.message}
+ finally{document.querySelectorAll('input,button,select').forEach(n=>n.disabled=false)}
+}
+</script></html>
