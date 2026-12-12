@@ -67,3 +67,6 @@ uv.lock
 *.tfplan
 *.local.toml
 *.local.json
+
+# Rust workspace build output
+/cortex/target/

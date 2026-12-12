@@ -1,14 +1,12 @@
 # Cortex Iris · integrated pilot
 
-Run one instance on a private development machine with Python 3.12 and SQLite FTS5. The [sample configuration](iris.toml) has one local operator, 15 fictional domains, 15 skills, five approved source combinations and no model traffic. Fourteen sources start enabled. Legal requires review and installation.
+Run one instance on a private development machine with Rust 1.97.0 installed through rustup. SQLite and FTS5 are bundled. Run the commands from the repository root with the default Cargo target directory. The [sample configuration](iris.toml) has one local operator, 15 fictional domains, 15 skills, five approved source combinations and no model traffic. Fourteen sources start enabled. Legal requires review and installation.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e '.[rest,dev]'
+cargo +1.97.0 build --release --locked --manifest-path cortex/Cargo.toml
 umask 077
 mkdir -p runs
-python -m argus.cortex.serve --config docs/iris.toml --library runs/iris.db --port 8788
+./cortex/target/release/cortex serve --config docs/iris.toml --library runs/iris.db --port 8788
 ```
 
 Open [Iris](http://127.0.0.1:8788/iris?theme=violet#home). Use the header palette to switch themes. Stop with Ctrl+C. Restart with the same database to resume, or choose a new database path for a clean profile. Never share this local operator instance.
@@ -33,8 +31,8 @@ Open [Iris](http://127.0.0.1:8788/iris?theme=violet#home). Use the header palett
 ## Reproduce tests
 
 ```bash
-python -m pytest -q tests/test_iris.py tests/test_workspace.py tests/test_store.py
-python -m argus.cortex.serve --config docs/iris.toml --port 8789
+cargo +1.97.0 test --locked --manifest-path cortex/Cargo.toml
+./cortex/target/release/cortex serve --config docs/iris.toml --port 8789
 ```
 
 In a second terminal use Chrome and a local installation of Playwright Core. The smoke test creates and changes records. Run only on the disposable in-memory server above and restart that server for each test.
@@ -44,4 +42,14 @@ npm install --prefix runs/browser playwright-core
 NODE_PATH="$PWD/runs/browser/node_modules" node scripts/iris_smoke.cjs
 ```
 
-The test covers desktop and mobile layouts, citation details, reloads, app dependencies, pins, schedules, manual runs, approval, revocation and policy changes. See [ADR 11](adr/0011-iris.md) for the design trade-offs.
+The browser walkthrough covers desktop and mobile layouts, citation details, reloads, pins, schedule controls, manual runs, approval, revocation and policy changes. Native HTTP tests also verify revoked dependencies, delegated access and connector failures. See [ADR 11](adr/0011-iris.md) for the design trade-offs.
+
+## Upgrading from the Python pilot
+
+The service and CLI are now a single Rust binary. The JavaScript interface is embedded at build time. Rebuild after changing the UI. The Rust CLI uses the existing `apps` and `desk` SQLite tables and the existing TOML definitions. Signed-in users keep their tenant, audience and object ID as the database key.
+
+1. Stop the old writer. Keep a private, consistent SQLite backup and the matching configuration. Use a copy for the rehearsal.
+2. Run `cortex serve` with the same config and the copied database. Check pins, project links, history and source permissions with the same user. Reopening a question requires a fresh authorized read. Test a manual agent before enabling scheduled work.
+3. Switch only one writer to the live pilot file. To roll back, stop it, preserve any new records separately and restore the backup with the previous build from `3cc9591`. Reconcile new changes before resuming.
+
+Build the container from the repository root with `docker build -f Dockerfile.cortex -t cortex:pilot .`. The image serves the shared API on port 8766 and requires a private Entra configuration through `CORTEX_CONFIG`. It rejects the standalone demo configuration. Default state is in memory. Do not run multiple replicas against a SQLite file.

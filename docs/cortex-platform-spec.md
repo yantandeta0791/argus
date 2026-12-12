@@ -11,3 +11,7 @@ As a workspace user I can search connectors and skills, review permissions and a
 ## First integrated Iris release
 
 Use HTTP and the rendered browser as the public test boundaries. Verify durable personal projects, pinned apps, history and evidence retrieval after restart. Search curated content by domain, trace ownership, and link to projects. Exercise named-source automations through the same retrieval path. Test denial after revocation, administrative decisions and disabling inference. Provide local test data for Sales, Support, Operations, Finance, Marketing, Engineering, DevOps, R&D and published cross-domain views. Keep the original trade review separate. See [ADR 11](adr/0011-iris.md).
+
+## Rust runtime
+
+Replace the workspace, trade review, benchmark and smoke commands with a native Rust CLI. Test the HTTP and browser interfaces, persistent records across restart, role and model boundaries, malformed source replies and explicit withdrawal. The release image must be able to start without Python. See [ADR 12](adr/0012-cortex-runtime.md).

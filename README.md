@@ -572,6 +572,8 @@ Apache-2.0. See [LICENSE](LICENSE).
 
 ## Cortex
 
+Cortex ships as a standalone Rust executable with embedded browser assets. The Argus Python library has its own build and test suite.
+
 [Launch the integrated Iris pilot](docs/iris.md) with projects, knowledge search, agents, the internal app store and administration.
 
 ### Cortex trade review

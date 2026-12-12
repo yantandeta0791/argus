@@ -4,17 +4,15 @@
 
 ## Run locally
 
-Use an isolated operator workstation with Python 3.12 or 3.13. In a fresh checkout of this branch run the following commands.
+Use an isolated operator workstation with rustup and Rust 1.97.0. In a fresh checkout of this branch run the following commands.
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e '.[rest,dev]'
-python -m pytest -q tests/test_cortex.py
-python -m argus.cortex
+cargo +1.97.0 build --release --locked --manifest-path cortex/Cargo.toml
+cargo +1.97.0 test --locked --manifest-path cortex/Cargo.toml
+./cortex/target/release/cortex trade
 ```
 
-Visit [Cortex](http://127.0.0.1:8765/) and select **Did the promotion earn more?**. Switch to FR and repeat. From another terminal in the same checkout run `python3 scripts/cortex_smoke.py`. No cloud connection is needed after installation.
+Visit [Cortex](http://127.0.0.1:8765/) and select **Did the promotion earn more?**. Switch to FR and repeat. From another terminal in the same checkout run `./cortex/target/release/cortex smoke`. No cloud connection is needed after installation.
 
 Only the two sample questions and a small list of English and French aliases work offline. The language menu selects the response language. Results always refer to the same fictional Ontario retail office category and two synthetic weeks. An operations session only serves the stockout comparison.
 
@@ -29,7 +27,7 @@ The extra sales at the previous margin contribute CAD 30,000. Applying the lower
 
 ### Negative checks
 
-- Stop with Ctrl+C. Restart with `python -m argus.cortex --role operations`. Trade review returns 403. Stockouts gives one tile. Clients cannot submit a different role.
+- Stop with Ctrl+C. Restart with `./cortex/target/release/cortex trade --role operations`. Trade review returns 403. Stockouts gives one tile. Clients cannot submit a different role.
 - From the checkout run `mkdir -p runs && touch runs/cortex.withdrawn`. Both requests now return 503. Move this demo marker aside after the drill to restore access. In-flight requests are checked before returning the response. Already viewed material cannot be recalled.
 - Try an unsupported question offline. Expect a clarification and no old tiles. Check stderr for the decision ID and status. These logs are local diagnostics and have no durability guarantee.
 
@@ -43,7 +41,7 @@ Use approved nonproduction accounts and synthetic questions exclusively. Each in
 ```bash
 databricks auth login --host "$DATABRICKS_HOST" --profile cortex-test
 databricks current-user me --profile cortex-test
-python -m argus.cortex --profile cortex-test --warehouse "$WAREHOUSE_ID"
+./cortex/target/release/cortex trade --profile cortex-test --warehouse "$WAREHOUSE_ID"
 ```
 
 3. Repeat the smoke test and confirm the browser footer reads Azure Databricks. Confirm the operator in warehouse history. Only the constant two-row SELECT runs. There are no catalog writes or production tables. Test an unavailable warehouse using a dummy ID and confirm 503 with no SQLite substitution. This checks the adapter, not Unity Catalog isolation.
@@ -52,12 +50,14 @@ python -m argus.cortex --profile cortex-test --warehouse "$WAREHOUSE_ID"
 ```bash
 az login --tenant "$AZURE_TENANT_ID"
 az account set --subscription "$AZURE_SUBSCRIPTION_ID"
-python -m argus.cortex --profile cortex-test --warehouse "$WAREHOUSE_ID" \
+./cortex/target/release/cortex trade --profile cortex-test --warehouse "$WAREHOUSE_ID" \
   --resource "$AZURE_OPENAI_RESOURCE" --deployment "$AZURE_OPENAI_DEPLOYMENT"
 ```
 
 5. Ask a synthetic paraphrase such as “Did we earn more?” and verify the same result. Only the question and classification instructions go to the model. A model can misclassify questions. Check the displayed scope. Test a nonexistent deployment and expect 503. Restart without the cloud arguments to intentionally return to offline mode.
 6. Record commit, environment, role, request ID, outcome, latency and costs in the private pilot record. Stop the server, end dedicated CLI sessions and follow the sandbox owner's warehouse shutdown process. Never post tenant information, real questions or logs in public issues.
+
+The optional trade classifier reads the temporary bearer token from `CORTEX_AZURE_TOKEN` when set. Otherwise it invokes the locally installed Azure CLI. The optional warehouse command uses the Databricks CLI. Neither external CLI is bundled in the workspace image.
 
 ## Before any internal shared release
 

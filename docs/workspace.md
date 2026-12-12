@@ -1,11 +1,11 @@
 # Cortex workspace · nonproduction engineering build
 
-For the full interface and all sample domains use [Iris](iris.md). This smaller workspace configuration runs separately from the two-week demo. Start in a Python 3.12 virtual environment at the repository root.
+For the full interface and all sample domains use [Iris](iris.md). This smaller workspace configuration runs separately from the two-week demo. Use rustup with Rust 1.97.0 from the repository root.
 
 ```bash
-python -m pip install -e '.[rest,dev]'
-python -m pytest -q tests/test_workspace.py tests/test_store.py
-python -m argus.cortex.serve --config docs/workspace.toml
+cargo +1.97.0 build --release --locked --manifest-path cortex/Cargo.toml
+cargo +1.97.0 test --locked --manifest-path cortex/Cargo.toml
+./cortex/target/release/cortex serve --config docs/workspace.toml
 ```
 
 Open [the workspace](http://127.0.0.1:8766). Review Northwind. Expect three source records and no Finance listing. Remove only Support and retry. The combination must be denied. Choose Sales alone to see one record. The sample data are fictional. Stop with Ctrl+C. The original [weekly review](cortex.md) remains available separately.
@@ -24,7 +24,7 @@ The server stores preferences in memory unless you pass `--library runs/store.db
 ```bash
 umask 077
 mkdir -p runs
-python -m argus.cortex.serve --config docs/workspace.toml --library runs/store.db
+./cortex/target/release/cortex serve --config docs/workspace.toml --library runs/store.db
 ```
 
 Use a separate private database per deployment. It contains preferences and private [workspace state](iris.md#connect-a-nonproduction-environment). Protect it as personal data. Standalone mode has one shared local profile. Entra profiles use the verified tenant, API audience and object ID. Use one server process. Multiple replicas need a shared preference service before rollout.
@@ -94,4 +94,4 @@ credentials = { tickets = "USER_TICKETS_TOKEN" }
 
 Each mapped variable must contain that user's own scoped upstream credential. No shared operator fallback. Operators must verify the binding and expiry outside the app. Policy changes require a restart. A local runs/cortex.withdrawn marker blocks serving on that instance. No cluster-wide revocation yet.
 
-Run `python scripts/cortex_benchmark.py --seconds 60` after installation. It compares four serial requests with one concurrent request against synthetic 40 ms upstream handlers. It excludes model latency. Test with approved sandbox sources individually, then as an approved combination. Validate a second identity, a revoked upstream credential and a timeout. Require source owners to verify results and transfers. Do not use real mail, customer records or credentials in issues.
+Run `./cortex/target/release/cortex benchmark --seconds 60` after installation. It compares four serial requests with one concurrent request against synthetic 40 ms upstream handlers. It excludes model latency. Test with approved sandbox sources individually, then as an approved combination. Validate a second identity, a revoked upstream credential and a timeout. Require source owners to verify results and transfers. Do not use real mail, customer records or credentials in issues.

@@ -1,0 +1,37 @@
+name: Cortex Rust
+on:
+  pull_request:
+    paths:
+      - "cortex/**"
+      - "docs/*.toml"
+      - "Dockerfile.cortex"
+      - ".github/workflows/cortex.yml"
+  push:
+    branches: [master]
+    paths:
+      - "cortex/**"
+      - "docs/*.toml"
+      - "Dockerfile.cortex"
+      - ".github/workflows/cortex.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: "1.97.0"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --manifest-path cortex/Cargo.toml --check
+      - run: cargo clippy --manifest-path cortex/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path cortex/Cargo.toml --locked
+      - run: docker build -f Dockerfile.cortex -t cortex-ci .
+      - name: Check runtime and shared-mode startup
+        run: |
+          docker run --rm --entrypoint /bin/sh cortex-ci -ec '! command -v python3 && ! command -v python && cortex --version'
+          docker run --rm cortex-ci --help
+          if docker run --rm cortex-ci; then exit 1; fi

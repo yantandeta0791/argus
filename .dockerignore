@@ -10,3 +10,5 @@ docs/
 !README.md
 .env
 runs/
+
+cortex/target/

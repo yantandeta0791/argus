@@ -29,14 +29,14 @@ Start with a read-only, single-operator review of a synthetic two-week joint rel
 
 ## Implementation Decisions
 
-- A process represents one fixed audience. Argus checks named tools. No role, source identifier, URL or SQL comes from the request.
+- A process represents one fixed audience. Cortex checks fixed role and tool grants before retrieval. No role, source identifier, URL or SQL comes from the request.
 - The browser and HTTP interface use a reviewed synthetic release. Compare two fiscal weeks at a single region, channel and category. Use decimal arithmetic and preserve undefined rates.
 - A regional model may select a supported intent only. Unavailable cloud evidence fails closed. No cloud credentials enter the browser.
 - Authoritative enterprise sources, delegated identity and multi-user hosting require their own acceptance work.
 
 ## Testing Decisions
 
-Exercise the public HTTP request and response, including the browser entry point, following existing Argus pytest integration conventions. Test remote connections at their process or HTTP boundary with no live credentials. Use an independent worked example of +10% sales, −14,000 CAD profit, −400 basis points and +4 percentage points of stockouts. Exercise denial, withdrawal and invalid evidence alongside success.
+Exercise the public HTTP request and response, including the browser entry point, using native Rust HTTP tests and the browser walkthrough. Test remote connections at their process or HTTP boundary with no live credentials. Use an independent worked example of +10% sales, −14,000 CAD profit, −400 basis points and +4 percentage points of stockouts. Exercise denial, withdrawal and invalid evidence alongside success.
 
 ## Out of Scope
 
