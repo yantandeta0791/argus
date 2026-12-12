@@ -1,5 +1,7 @@
+import pytest
 from fastapi.testclient import TestClient
-from argus.cortex import create_app
+
+from argus.cortex import create_app, local
 
 
 def ask(question="Did the promotion earn more?", language="en", **config):
@@ -38,10 +40,6 @@ def test_operations_gets_only_stockouts():
     )
 
 
-import pytest
-from argus.cortex import local
-
-
 @pytest.mark.parametrize(
     "rows",
     [
@@ -71,10 +69,10 @@ def test_withdrawal_during_query(tmp_path, caplog):
         return local()
 
     with caplog.at_level("INFO", logger="cortex"):
-        response = ask("promotion REVIEW_PRIVATE", source=read, withdraw=stop)
+        response = ask("Compare profit", source=read, withdraw=stop)
     assert response.status_code == 503
     assert response.headers["x-decision-id"] in caplog.text
-    assert "REVIEW_PRIVATE" not in caplog.text
+    assert "Compare profit" not in caplog.text
     assert "changes" not in response.text
 
 
@@ -89,12 +87,12 @@ def test_browser_and_bilingual_review():
 
 
 def test_warehouse_uses_fixed_sql_and_rejects_partial(monkeypatch):
-    import subprocess
     import json
+    import subprocess
 
     def cli(args, **kwargs):
         request = json.loads(args[args.index("--json") + 1])
-        assert "PRIVATE" not in request["statement"]
+        assert "Compare sales" not in request["statement"]
         assert request["on_wait_timeout"] == "CANCEL"
         return subprocess.CompletedProcess(args, 0, stdout=json.dumps(payload))
 
@@ -105,7 +103,7 @@ def test_warehouse_uses_fixed_sql_and_rejects_partial(monkeypatch):
     }
     monkeypatch.setattr(subprocess, "run", cli)
     config = {"warehouse": "abc123", "profile": "demo"}
-    response = ask("promotion PRIVATE", **config)
+    response = ask("Compare sales", **config)
     assert response.json()["origin"] == "Azure Databricks"
     assert response.json()["changes"] == ask().json()["changes"]
     payload["manifest"]["truncated"] = True
@@ -125,6 +123,7 @@ def test_malformed_measure_is_withheld():
 
 def test_azure_intent_is_advisory(monkeypatch):
     import subprocess
+
     import httpx
 
     monkeypatch.setattr(
@@ -153,3 +152,32 @@ def test_azure_intent_is_advisory(monkeypatch):
     assert ask(**config).status_code == 503
     with pytest.raises(ValueError):
         create_app(resource="untrusted.example", deployment="trial")
+
+
+def test_startup_help():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-m", "argus.cortex", "--help"], capture_output=True, text=True
+    )
+    assert (
+        result.returncode == 0
+        and "--warehouse" in result.stdout
+        and "--role" in result.stdout
+    )
+
+
+def test_no_reflected_body_or_untrusted_host():
+    client = TestClient(create_app())
+    bad = client.post(
+        "/review", json={"question": "promotion", "private": "DEMO_PRIVATE"}
+    )
+    assert bad.status_code == 422 and "DEMO_PRIVATE" not in bad.text
+    assert client.get("/", headers={"host": "outside.invalid"}).status_code == 400
+
+
+def test_review_explains_outcome_and_is_bounded():
+    assert "fell" in ask().json()["answer"]
+    assert ask("Which sales were in Alaska?").status_code == 400
+    assert ask("Give me raw customer sales").status_code == 400

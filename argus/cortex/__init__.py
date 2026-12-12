@@ -1,19 +1,24 @@
 """Cortex synthetic trade review."""
 
-from decimal import Decimal
-import sqlite3
-import re
-from . import cloud
-from pathlib import Path
-from typing import Literal
-from fastapi.responses import FileResponse
 import logging
+import re
+import sqlite3
 import uuid
-from fastapi.responses import JSONResponse
+from contextlib import closing
+from decimal import Decimal
+from pathlib import Path
+from typing import Literal, NotRequired, TypedDict
+
 from fastapi import FastAPI, HTTPException
-from argus.security.permission.enforcer import PermissionEnforcer
-from argus.security.exceptions import PermissionDeniedError
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from argus.security.exceptions import PermissionDeniedError
+from argus.security.permission.enforcer import PermissionEnforcer
+
+from . import cloud
 
 SQL = """SELECT '2026-W40' AS week, 1000000 AS sales, 300000 AS profit, 3 AS stockout_pct, 'closed' AS state
 UNION ALL SELECT '2026-W41', 1100000, 286000, 7, 'closed'
@@ -27,11 +32,21 @@ class Question(BaseModel):
 
 
 def local():
-    with sqlite3.connect(":memory:") as db:
+    with closing(sqlite3.connect(":memory:")) as db:
         return db.execute(SQL).fetchall()
 
 
-def compare(rows):
+class Review(TypedDict):
+    weeks: list[str]
+    release: str
+    owner: str
+    scope: str
+    changes: dict[str, Decimal | None]
+    answer: NotRequired[str]
+    origin: NotRequired[str]
+
+
+def compare(rows) -> Review:
     old, new = rows
     s, p, o = map(Decimal, old[1:4])
     t, q, n = map(Decimal, new[1:4])
@@ -44,13 +59,12 @@ def compare(rows):
         sales_effect_cad=effect,
         rate_effect_cad=q - p - effect if effect is not None else None,
     )
-    return dict(
+    return Review(
         changes=changes,
         weeks=[old[0], new[0]],
         release="demo-v1",
         scope="Ontario · Retail · Office",
         owner="Finance / Sales / Supply Chain",
-        answer="Compare the two closed weeks. These changes do not prove causation.",
     )
 
 
@@ -81,7 +95,14 @@ def create_app(
             ]
         }
     )
-    app = FastAPI()
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(
+        TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
+    )
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, exc):
+        return JSONResponse({"detail": "Invalid request"}, 422)
 
     @app.middleware("http")
     async def decision(request, call_next):
@@ -118,20 +139,26 @@ def create_app(
             tool = cloud.classify(resource, deployment, body.question)
             if tool == "unknown":
                 raise HTTPException(400, "Choose trade review or stockouts")
-        elif any(
-            term in q
-            for term in (
-                "promotion",
-                "sales",
-                "profit",
-                "margin",
-                "ventes",
-                "marge",
-                "bénéfice",
-            )
+        elif q.strip(" ?. !") in (
+            "promotion",
+            "profit",
+            "sales",
+            "margin",
+            "ventes",
+            "marge",
+            "bénéfice",
+            "did the promotion earn more",
+            "la promotion a-t-elle rapporté davantage",
+            "compare sales",
+            "compare profit",
         ):
             tool = "trade"
-        elif "stockout" in q or "rupture" in q:
+        elif q.strip(" ?. !") in (
+            "stockouts",
+            "compare stockouts",
+            "ruptures de stock",
+            "comparer les ruptures de stock",
+        ):
             tool = "stock"
         else:
             raise HTTPException(400, "Choose trade review or stockouts")
@@ -156,9 +183,22 @@ def create_app(
             result["changes"] = {"stockout_pp": result["changes"]["stockout_pp"]}
             result["owner"] = "Supply Chain"
         result["origin"] = "Azure Databricks" if warehouse else "SQLite"
+        stock = tool == "stock"
+        change = result["changes"]["stockout_pp" if stock else "profit_cad"]
+        if change is None:
+            raise HTTPException(503, "Missing comparison")
+        direction = 0 if change == 0 else (1 if change > 0 else 2)
         if body.language == "fr":
+            metric = "Le taux de rupture" if stock else "Le bénéfice brut"
+            verb = ["est stable", "a augmenté", "a diminué"][direction]
             result["answer"] = (
-                "Comparaison de deux semaines clôturées. Ces écarts ne prouvent pas de lien causal."
+                f"{metric} {verb} entre les deux semaines. Ces écarts ne prouvent pas de lien causal."
+            )
+        else:
+            metric = "The stockout rate" if stock else "Gross profit"
+            verb = ["was flat", "rose", "fell"][direction]
+            result["answer"] = (
+                f"{metric} {verb} between the two weeks. This comparison cannot establish causation."
             )
         return result
 

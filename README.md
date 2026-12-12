@@ -569,3 +569,7 @@ Initial bootstrap. Security foundation, 5-state execution engine, LLM cost route
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+## Cortex trade review
+
+[Run the isolated synthetic pilot](docs/cortex.md) with optional Azure Databricks SQL and Azure OpenAI checks.
