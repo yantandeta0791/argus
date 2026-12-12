@@ -2,9 +2,11 @@ import asyncio
 import logging
 import re
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -14,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .connectors import adapters, retrieve
+from .desk import Asset, Desk, Pin, Project
+from .governance import GLOBAL, mount
 from .identity import Entra, User, verifier
 from .providers import Model, summarize
 from .store import Change, Library, Skill, approved
@@ -31,8 +35,19 @@ class Ask(Strict):
     sources: list[str] = Field(min_length=1, max_length=8)
 
 
+class Agent(Strict):
+    name: str = Field(min_length=1, max_length=60)
+    id: str | None = None
+    query: Ask
+    cadence: Literal["Manual", "Every Monday", "Every weekday", "Every Friday"] = (
+        "Manual"
+    )
+    active: bool = False
+
+
 class Source(Strict):
     kind: str
+    approval_required: bool = False
     installed_by_default: bool = True
     owner: str = ""
     description: str = ""
@@ -74,10 +89,15 @@ class Source(Strict):
 
 class Settings(Strict):
     sources: dict[str, Source]
+    knowledge: dict[str, Asset] = {}
     skills: dict[str, Skill] = {}
 
     @model_validator(mode="after")
     def valid_skills(self):
+        if self.scheduler and self.entra:
+            raise ValueError("Shared scheduling requires delegation")
+        if any(a.source not in self.sources for a in self.knowledge.values()):
+            raise ValueError("Unregistered asset")
         for skill in self.skills.values():
             if (
                 len(set(skill.sources)) != len(skill.sources)
@@ -88,6 +108,8 @@ class Settings(Strict):
 
     entra: Entra | None = None
     model: Model = Model()
+    operator_admin: bool = False
+    scheduler: bool = False
     role: str = "sales"
 
     combinations: dict[str, list[list[str]]] = {}
@@ -108,6 +130,7 @@ def build(
             return verify(request.headers.get("authorization", ""))
         return User(
             role=settings.role,
+            admin=settings.operator_admin,
             credentials={
                 name: src.credential_env for name, src in settings.sources.items()
             },
@@ -115,7 +138,35 @@ def build(
 
     def catalog(user):
         check()
-        return app.state.library.catalog(user, settings)
+        apps = app.state.library.catalog(user, settings)
+        repo = app.state.desk
+        requests = {}
+        for r in repo.rows(GLOBAL, "request"):
+            if r["principal"] == user.principal:
+                requests.setdefault(r["source"], r["status"])
+        policies = {p["id"]: p["provider"] for p in repo.rows(GLOBAL, "model")}
+        for key, a in list(apps.items()):
+            if a["kind"] == "skill":
+                if not a["ready"]:
+                    a["installed"] = False
+                if any(apps["connector:" + n]["locked"] for n in a["sources"]):
+                    del apps[key]
+                    continue
+            else:
+                src = settings.sources[a["name"]]
+                a["domain"] = src.domain
+                state = requests.get(a["name"])
+                a["pending"] = state == "pending"
+                a["locked"] = src.approval_required and state != "approved"
+                if a["locked"]:
+                    a["ready"] = a["installed"] = False
+            if any(
+                policies.get(settings.sources[n].domain, settings.model.provider)
+                != settings.model.provider
+                for n in a["sources"]
+            ):
+                a["inference"] = False
+        return apps
 
     def enabled(apps, name):
         return apps.get("connector:" + name, {}).get("installed", False)
@@ -132,9 +183,16 @@ def build(
             app.state.http = client
             app.state.slot = asyncio.Semaphore(16)
             app.state.library = Library(library)
+            app.state.desk = Desk(app.state.library.db, settings)
+            task = asyncio.create_task(ticker()) if settings.scheduler else None
             try:
                 yield
             finally:
+                if task:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
+                app.state.desk.index.close()
                 app.state.library.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -156,7 +214,7 @@ def build(
             {
                 "Cache-Control": "no-store",
                 "X-Decision-ID": ref,
-                "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'",
+                "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; object-src 'none'; base-uri 'none'",
             }
         )
         logging.getLogger("cortex").info(
@@ -164,6 +222,13 @@ def build(
         )
         return response
 
+    @app.get("/ui/{asset}")
+    async def ui(asset: str):
+        if asset not in {"iris.css", "design.js", "client.js"}:
+            raise HTTPException(404)
+        return FileResponse(Path(__file__).with_name(asset))
+
+    @app.get("/iris")
     @app.get("/store")
     @app.get("/")
     async def home():
@@ -189,6 +254,8 @@ def build(
             raise HTTPException(404)
         if change.installed and not item["ready"]:
             raise HTTPException(409)
+        if not change.installed:
+            app.state.desk.save(user, "pin", {"pin": False}, change.id)
         app.state.library.save(user, change)
         return list(catalog(user).values())
 
@@ -204,6 +271,11 @@ def build(
                 suggested = group
                 break
         return {
+            "groups": [
+                g
+                for g in settings.combinations.get(user.role, [])
+                if g and all(n in sources for n in g)
+            ],
             "suggested": suggested,
             "provider": settings.model.provider,
             "mode": "SYNTHETIC"
@@ -251,18 +323,20 @@ def build(
         if len(missing) == len(results):
             raise HTTPException(503, "No available sources")
         hits = [item for result in results if result for item in result]
-        authorize(catalog(user))
+        current = catalog(user)
+        authorize(current)
         model = settings.model
         answer = None
         if (
             hits
             and not missing
-            and all(
-                model.provider in settings.sources[n].inference for n in query.sources
-            )
+            and all(current["connector:" + n]["inference"] for n in query.sources)
         ):
             answer = await summarize(app.state.http, model, query, hits)
-        authorize(catalog(user))
+        latest = catalog(user)
+        authorize(latest)
+        if not all(latest["connector:" + n]["inference"] for n in query.sources):
+            answer = None
         return {
             "instruction": query.question if query.skill is not None else None,
             "unavailable": missing,
@@ -271,4 +345,116 @@ def build(
             "evidence": hits,
         }
 
+    @app.post("/conversations")
+    async def conversation(query: Ask, user: User = Depends(subject)):
+        request = query.model_dump()
+        result = await ask(query, user)
+        item = app.state.desk.save(user, "chat", dict(query=request))
+        return dict(result, chat=item["id"])
+
+    @app.put("/pins")
+    async def pin(data: Pin, user: User = Depends(subject)):
+        if not catalog(user).get(data.app, {}).get("installed"):
+            raise HTTPException(403)
+        return app.state.desk.save(user, "pin", {"pin": data.pin}, data.app)
+
+    @app.post("/agents")
+    async def agent(data: Agent, user: User = Depends(subject)):
+        if data.active and (not settings.scheduler or data.cadence == "Manual"):
+            raise HTTPException(403)
+        repo = app.state.desk
+        if not repo.usable(user, catalog(user), data.query.model_dump()):
+            raise HTTPException(403)
+        if data.id:
+            repo.one(user, "agent", data.id)
+        return repo.save(user, "agent", data.model_dump(), data.id)
+
+    @app.post("/agents/{key}/run")
+    async def execute(key: str, user: User = Depends(subject)):
+        check()
+        repo = app.state.desk
+        saved = repo.one(user, "agent", key)
+        try:
+            result = await conversation(Ask.model_validate(saved["query"]), user)
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                repo.save(
+                    user,
+                    "run",
+                    dict(
+                        name=saved["name"],
+                        query=saved["query"],
+                        status="Failed",
+                        chat=None,
+                        count=0,
+                        unavailable=[],
+                    ),
+                )
+            raise
+        repo.save(
+            user,
+            "run",
+            dict(
+                name=saved["name"],
+                chat=result["chat"],
+                status="Partial" if result["unavailable"] else "Complete",
+                count=len(result["evidence"]),
+                unavailable=result["unavailable"],
+            ),
+        )
+        return result
+
+    @app.get("/knowledge")
+    async def knowledge(q: str = "", user: User = Depends(subject)):
+        return app.state.desk.assets(catalog(user), q[:256])
+
+    @app.get("/desk")
+    async def desk(user: User = Depends(subject)):
+        return dict(
+            app.state.desk.state(user, catalog(user)),
+            admin=user.admin,
+            role=user.role,
+            scheduler=settings.scheduler,
+        )
+
+    @app.post("/projects")
+    async def save_project(data: Project, user: User = Depends(subject)):
+        return app.state.desk.project(user, catalog(user), data)
+
+    async def scheduled(now):
+        if not settings.scheduler or now.hour != 9 or now.weekday() >= 5:
+            return
+        repo = app.state.desk
+        user = subject(None)
+        last = {r["id"]: r["date"] for r in repo.rows(user, "schedule")}
+        for agent in repo.rows(user, "agent"):
+            days = {"Every Monday": [0], "Every Friday": [4], "Every weekday": range(5)}
+            if not agent["active"] or now.weekday() not in days.get(
+                agent["cadence"], []
+            ):
+                continue
+            key = agent["id"]
+            date = now.date().isoformat()
+            if last.get(key) == date:
+                continue
+            repo.save(user, "schedule", dict(date=date), key)
+            try:
+                await execute(key, user)
+            except HTTPException as exc:
+                logging.getLogger("cortex").warning(
+                    "Scheduled run status=%d", exc.status_code
+                )
+
+    app.state.scheduled = scheduled
+
+    async def ticker():
+        zone = ZoneInfo("America/Toronto")
+        while True:
+            try:
+                await scheduled(datetime.now(zone))
+            except Exception:
+                logging.getLogger("cortex").error("Scheduler cycle failed")
+            await asyncio.sleep(30)
+
+    mount(app, settings, subject, check, catalog)
     return app

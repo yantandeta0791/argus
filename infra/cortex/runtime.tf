@@ -65,7 +65,7 @@ resource "azurerm_container_app" "api" {
   }
   template {
     min_replicas = 1
-    max_replicas = 4
+    max_replicas = 1
     container {
       name   = "cortex"
       image  = var.runtime.image

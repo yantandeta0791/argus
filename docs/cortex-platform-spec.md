@@ -7,3 +7,7 @@ Use the public HTTP contract for TDD. Test isolation, unknown or withdrawn endpo
 ## Internal app store
 
 As a workspace user I can search connectors and skills, review permissions and add or remove apps in my library. Opening an app prepares a review without sending any data until I submit. Removing a required connector blocks the skill. Hidden sources and their skills stay private. As an operator I can publish approved integrations and skills through reviewed configuration. See [ADR 10](adr/0010-app-store.md).
+
+## First integrated Iris release
+
+Use HTTP and the rendered browser as the public test boundaries. Verify durable personal projects, pinned apps, history and evidence retrieval after restart. Search curated content by domain, trace ownership, and link to projects. Exercise named-source automations through the same retrieval path. Test denial after revocation, administrative decisions and disabling inference. Provide local test data for Sales, Support, Operations, Finance, Marketing, Engineering, DevOps, R&D and published cross-domain views. Keep the original trade review separate. See [ADR 11](adr/0011-iris.md).

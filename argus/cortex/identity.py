@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class User(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    admin: bool = False
     role: str
     credentials: dict[str, str] = {}
     principal: str = "standalone"

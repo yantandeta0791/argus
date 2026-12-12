@@ -1,0 +1,329 @@
+# Local fixtures only. Never deploy this operator configuration.
+role = "analyst"
+operator_admin = true
+scheduler = true
+
+[model]
+provider = "off"
+model = "qwen3:4b"
+port = 11434
+
+[combinations]
+analyst = [["Sales","Support","Operations"],["Sales","Finance summary"],["Engineering","DevOps"],["Suppliers","Operations"],["Commerce","Engineering"]]
+
+[sources."Sales"]
+kind = "sample"
+domain = "Sales"
+description = "Identify the renewal date, service risks and pending deliveries."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Renewal review in 14 days"]
+
+[knowledge."Renewal playbook"]
+source = "Sales"
+kind = "Guide"
+owner = "Sales"
+body = "Compare open cases and delivery commitments before the renewal call."
+
+[skills."Renewal brief"]
+owner = "Sales"
+description = "Identify the renewal date, service risks and pending deliveries."
+instruction = "Identify the renewal date, service risks and pending deliveries. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Sales","Support","Operations"]
+
+[sources."Support"]
+kind = "sample"
+domain = "Support"
+description = "List open issues and flag missing commitments."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Delivery case still open"]
+
+[knowledge."Open case criteria"]
+source = "Support"
+kind = "Metric"
+owner = "Support"
+body = "Count unresolved cases once per case ID, including cases waiting on the customer."
+
+[skills."Case review"]
+owner = "Support"
+description = "List open issues and flag missing commitments."
+instruction = "List open issues and flag missing commitments. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Support"]
+
+[sources."Operations"]
+kind = "sample"
+domain = "Operations"
+description = "List promised dates and missing carrier confirmations."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Replacement scheduled Friday"]
+
+[knowledge."Shipment tracker"]
+source = "Operations"
+kind = "Dataset"
+owner = "Operations"
+body = "Track replacements by shipment. Estimated dates are distinct from carrier confirmations."
+
+[skills."Delivery check"]
+owner = "Operations"
+description = "List promised dates and missing carrier confirmations."
+instruction = "List promised dates and missing carrier confirmations. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Operations"]
+
+[sources."Finance summary"]
+kind = "sample"
+domain = "Finance"
+description = "Compare net sales with account milestones. Separate facts from risks."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Net sales CAD 42,000 after CAD 900 in returns"]
+
+[knowledge."Net sales"]
+source = "Finance summary"
+kind = "Metric"
+owner = "Finance"
+body = "Use invoiced sales after discounts, credits and returns. Exclude sales tax. Compare only matching periods and currencies."
+
+[skills."Revenue review"]
+owner = "Finance"
+description = "Compare net sales with account milestones. Separate facts from risks."
+instruction = "Compare net sales with account milestones. Separate facts from risks. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Sales","Finance summary"]
+
+[sources."Campaigns"]
+kind = "sample"
+domain = "Marketing"
+description = "Summarize qualified leads and any gaps in attribution."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Spring pilot produced 18 qualified leads"]
+
+[knowledge."Campaign attribution"]
+source = "Campaigns"
+kind = "Guide"
+owner = "Marketing"
+body = "Credit the last eligible campaign before qualification within a 30-day window."
+
+[skills."Campaign review"]
+owner = "Marketing"
+description = "Summarize qualified leads and any gaps in attribution."
+instruction = "Summarize qualified leads and any gaps in attribution. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Campaigns"]
+
+[sources."Engineering"]
+kind = "sample"
+domain = "Engineering"
+description = "Compare test status and deployment readiness."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Checkout patch passed integration tests"]
+
+[knowledge."Release checklist"]
+source = "Engineering"
+kind = "Guide"
+owner = "Engineering"
+body = "Confirm integration tests and rollback readiness before requesting release approval."
+
+[skills."Release review"]
+owner = "Engineering"
+description = "Compare test status and deployment readiness."
+instruction = "Compare test status and deployment readiness. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Engineering","DevOps"]
+
+[sources."DevOps"]
+kind = "sample"
+domain = "DevOps"
+description = "Summarize pending changes and approvals."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Canary deployment waiting on approval"]
+
+[knowledge."Deployment health"]
+source = "DevOps"
+kind = "Report"
+owner = "DevOps"
+body = "Canary health is computed from error rate and latency against the previous release."
+
+[skills."Deployment brief"]
+owner = "DevOps"
+description = "Summarize pending changes and approvals."
+instruction = "Summarize pending changes and approvals. Flag missing evidence."
+audience = ["analyst"]
+sources = ["DevOps"]
+
+[sources."Experiments"]
+kind = "sample"
+domain = "R&D"
+description = "List trial results and missing baseline details."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Packaging trial reduced waste by 8 percent"]
+
+[knowledge."Experiment register"]
+source = "Experiments"
+kind = "Dataset"
+owner = "R&D"
+body = "Compare trial outcomes with the registered baseline. Report sample size when available."
+
+[skills."Experiment digest"]
+owner = "R&D"
+description = "List trial results and missing baseline details."
+instruction = "List trial results and missing baseline details. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Experiments"]
+
+[sources."Assortment"]
+kind = "sample"
+domain = "Merchandising"
+description = "List assortment changes and verify any availability claims."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Recycled paper added to the catalog"]
+
+[knowledge."Product availability"]
+source = "Assortment"
+kind = "Dataset"
+owner = "Merchandising"
+body = "A listed item may still be out of stock. Verify available units before promising stock."
+
+[skills."Range changes"]
+owner = "Merchandising"
+description = "List assortment changes and verify any availability claims."
+instruction = "List assortment changes and verify any availability claims. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Assortment"]
+
+[sources."Suppliers"]
+kind = "sample"
+domain = "Procurement"
+description = "Compare supplier commitments with replacement dates."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Paper replenishment due Monday"]
+
+[knowledge."Supplier lead time"]
+source = "Suppliers"
+kind = "Metric"
+owner = "Procurement"
+body = "Count working days between purchase approval and warehouse receipt."
+
+[skills."Supply review"]
+owner = "Procurement"
+description = "Compare supplier commitments with replacement dates."
+instruction = "Compare supplier commitments with replacement dates. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Suppliers","Operations"]
+
+[sources."Stores"]
+kind = "sample"
+domain = "Retail"
+description = "Report readiness and any missing order counts."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Pickup readiness at 96 percent"]
+
+[knowledge."Pickup readiness"]
+source = "Stores"
+kind = "Report"
+owner = "Retail"
+body = "Orders marked ready before the promised pickup time divided by eligible pickup orders."
+
+[skills."Store brief"]
+owner = "Retail"
+description = "Report readiness and any missing order counts."
+instruction = "Report readiness and any missing order counts. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Stores"]
+
+[sources."Commerce"]
+kind = "sample"
+domain = "Digital"
+description = "Report checkout conversion and open engineering changes."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Checkout completion at 83 percent"]
+
+[knowledge."Checkout conversion"]
+source = "Commerce"
+kind = "Metric"
+owner = "Digital"
+body = "Completed purchases divided by distinct checkout sessions for the selected period."
+
+[skills."Conversion brief"]
+owner = "Digital"
+description = "Report checkout conversion and open engineering changes."
+instruction = "Report checkout conversion and open engineering changes. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Commerce","Engineering"]
+
+[sources."Learning"]
+kind = "sample"
+domain = "People"
+description = "List module completion and missing training."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Training cohort completed 15 of 18 modules"]
+
+[knowledge."Training coverage"]
+source = "Learning"
+kind = "Report"
+owner = "People"
+body = "Report cohort-level totals. Do not include individual personnel records."
+
+[skills."Learning review"]
+owner = "People"
+description = "List module completion and missing training."
+instruction = "List module completion and missing training. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Learning"]
+
+[sources."Power BI sample"]
+kind = "sample"
+domain = "Analytics"
+description = "Identify the last refresh and missing freshness indicators."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Weekly report refreshed at 09:00 Eastern"]
+
+[knowledge."Weekly performance"]
+source = "Power BI sample"
+kind = "Report"
+owner = "Analytics"
+body = "Verify the certified semantic model refresh timestamp before sharing a weekly performance snapshot."
+
+[skills."Freshness check"]
+owner = "Analytics"
+description = "Identify the last refresh and missing freshness indicators."
+instruction = "Identify the last refresh and missing freshness indicators. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Power BI sample"]
+
+[sources."Contract summaries"]
+kind = "sample"
+domain = "Legal"
+description = "Identify pending reviews without interpreting legal terms."
+audience = ["analyst"]
+inference = ["local"]
+titles = ["Northwind · Contract terms awaiting counsel review"]
+approval_required = true
+installed_by_default = false
+
+[knowledge."Review status"]
+source = "Contract summaries"
+kind = "Guide"
+owner = "Legal"
+body = "Use published status only. Route questions about obligations to counsel."
+
+[skills."Contract status"]
+owner = "Legal"
+description = "Identify pending reviews without interpreting legal terms."
+instruction = "Identify pending reviews without interpreting legal terms. Flag missing evidence."
+audience = ["analyst"]
+sources = ["Contract summaries"]

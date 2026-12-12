@@ -1,6 +1,6 @@
 # Cortex workspace · nonproduction engineering build
 
-The new workspace runs separately from the two-week demo. Start in a Python 3.12 virtual environment at the repository root.
+For the full interface and all sample domains use [Iris](iris.md). This smaller workspace configuration runs separately from the two-week demo. Start in a Python 3.12 virtual environment at the repository root.
 
 ```bash
 python -m pip install -e '.[rest,dev]'
@@ -14,7 +14,7 @@ Open [the workspace](http://127.0.0.1:8766). Review Northwind. Expect three sour
 
 Open [App store](http://127.0.0.1:8766/store). The demo starts with three installed connectors. All records are synthetic.
 
-1. Choose **Skills**, search for **Renewal brief** and check its publisher, sources and AI setting. Install and open it. No retrieval runs until you choose **Review evidence**. Northwind returns three records. With AI off, the instructions serve as a checklist.
+1. Choose **Skills**, search for **Renewal brief** and check its publisher, sources and AI setting. Install and open it. No retrieval runs until you send the question. Northwind returns three records. With AI off, the instructions serve as a checklist.
 2. Open **My apps**. Remove Support. Renewal brief must show its missing dependency. Reinstall Support from the store to resume the skill.
 3. Install **Field notes** and open it. A review of Northwind should return one visit request. Remove the connector to disable it.
 4. Search for Outlook. The IT listing describes a supported adapter. It cannot connect to a mailbox. Only an operator can publish a configured instance. The directory contains no tenant inventory.
@@ -27,7 +27,7 @@ mkdir -p runs
 python -m argus.cortex.serve --config docs/workspace.toml --library runs/store.db
 ```
 
-Use a separate private database per deployment. It contains app identifiers, installation flags and principal identifiers. Protect it as personal data. Standalone mode has one shared local profile. Entra profiles use the verified tenant, API audience and object ID. Use one server process. Multiple replicas need a shared preference service before rollout.
+Use a separate private database per deployment. It contains preferences and private [workspace state](iris.md#connect-a-nonproduction-environment). Protect it as personal data. Standalone mode has one shared local profile. Entra profiles use the verified tenant, API audience and object ID. Use one server process. Multiple replicas need a shared preference service before rollout.
 
 ### Publishing an app
 
@@ -42,7 +42,7 @@ audience = ["sales"]
 sources = ["Sales"]
 ```
 
-App IDs are derived from type and name. Give materially changed scopes a new name so earlier preferences do not carry over. Remove a listing from configuration and restart to withdraw it. A stored preference never overrides current authorization. Each skill requires a permitted audience, visible dependencies and an approved combination. Each selected source must be installed before execution. No executable uploads, user-supplied endpoints, write tools or approval workflow are provided.
+App IDs are derived from type and name. Give materially changed scopes a new name so earlier preferences do not carry over. Remove a listing from configuration and restart to withdraw it. A stored preference never overrides current authorization. Each skill requires a permitted audience, visible dependencies and an approved combination. Each selected source must be installed before execution. Use `approval_required = true` for an additional review gate. Executable uploads, user-supplied endpoints and vendor writes are disabled.
 
 `GET /store/apps` lists visible apps. `PUT /store/apps` accepts only `{"id":"skill:Account plan","installed":true}` or an equivalent ID and Boolean. Use `false` to remove. Submit `{"term":"Northwind","sources":["Sales"],"skill":"Account plan"}` to `POST /ask`. The server supplies the configured instruction. The withdrawal flag suspends catalog reads, changes and reviews. See [ADR 10](adr/0010-app-store.md).
 
@@ -80,7 +80,7 @@ Add allowed exact multi-source name lists to `[combinations]` by role. Single so
 
 ## Identity and verification
 
-Standalone mode is for one trusted operator. Shared mode requires an Entra API access token (v2, tenant issuer, audience, authorized client and delegated Cortex.Read scope) and explicit user mapping. Inject a test token in memory in the browser through Connect. Production SSO and automated vendor delegation are pending. Never expose this pilot publicly.
+Standalone mode is for one trusted operator. Shared mode requires an Entra API access token (v2, tenant issuer, audience, authorized client and delegated Cortex.Read scope) and explicit user mapping. Enter a short-lived test token in the sign-in dialog. It stays in memory until reload. Production SSO and automated vendor delegation are pending. Never expose this pilot publicly.
 
 ```toml
 [entra]
