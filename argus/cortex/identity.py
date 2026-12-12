@@ -8,6 +8,7 @@ class User(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: str
     credentials: dict[str, str] = {}
+    principal: str = "standalone"
 
 
 class Entra(BaseModel):
@@ -50,6 +51,8 @@ def verifier(cfg):
         user = cfg.users.get(claims["oid"])
         if not user:
             raise HTTPException(403)
-        return user
+        return user.model_copy(
+            update={"principal": f"{cfg.tenant}:{cfg.audience}:{claims['oid']}"}
+        )
 
     return verify

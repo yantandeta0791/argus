@@ -196,7 +196,7 @@ def test_delegated_identity_never_uses_operator_credentials(monkeypatch):
             "tenant": "org",
             "client": "app",
             "audience": "api",
-            "users": {"one": {"role": "sales"}},
+            "users": {"one": {"role": "sales"}, "two": {"role": "sales"}},
         },
     }
     with TestClient(build(cfg)) as c:
@@ -205,6 +205,18 @@ def test_delegated_identity_never_uses_operator_credentials(monkeypatch):
         )
         assert c.get("/capabilities").json()["sources"] == ["sales"]
         assert request(c, ["work"]).status_code == 403
+        assert "work" not in c.get("/store/apps").text
+        original = c.headers["Authorization"]
+        assert c.put(
+            "/store/apps", json={"id": "connector:sales", "installed": False}
+        ).is_success
+        assert request(c).status_code == 403
+        c.headers["Authorization"] = "Bearer " + jwt.encode(
+            dict(claims, oid="two"), key, algorithm="RS256"
+        )
+        assert request(c).is_success
+        c.headers["Authorization"] = original
+        assert request(c).status_code == 403
         c.headers["Authorization"] = "Bearer " + jwt.encode(
             dict(claims, azp="other"), key, algorithm="RS256"
         )

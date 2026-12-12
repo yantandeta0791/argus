@@ -4,11 +4,47 @@ The new workspace runs separately from the two-week demo. Start in a Python 3.12
 
 ```bash
 python -m pip install -e '.[rest,dev]'
-python -m pytest -q tests/test_workspace.py
+python -m pytest -q tests/test_workspace.py tests/test_store.py
 python -m argus.cortex.serve --config docs/workspace.toml
 ```
 
 Open [the workspace](http://127.0.0.1:8766). Review Northwind. Expect three source records and no Finance listing. Remove only Support and retry. The combination must be denied. Choose Sales alone to see one record. The sample data are fictional. Stop with Ctrl+C. The original [weekly review](cortex.md) remains available separately.
+
+## Internal app store
+
+Open [App store](http://127.0.0.1:8766/store). The demo starts with three installed connectors. All records are synthetic.
+
+1. Choose **Skills**, search for **Renewal brief** and check its publisher, sources and AI setting. Install and open it. No retrieval runs until you choose **Review evidence**. Northwind returns three records. With AI off, the instructions serve as a checklist.
+2. Open **My apps**. Remove Support. Renewal brief must show its missing dependency. Reinstall Support from the store to resume the skill.
+3. Install **Field notes** and open it. A review of Northwind should return one visit request. Remove the connector to disable it.
+4. Search for Outlook. The IT listing describes a supported adapter. It cannot connect to a mailbox. Only an operator can publish a configured instance. The directory contains no tenant inventory.
+
+The server stores preferences in memory unless you pass `--library runs/store.db`. For persistence run the following from a private checkout.
+
+```bash
+umask 077
+mkdir -p runs
+python -m argus.cortex.serve --config docs/workspace.toml --library runs/store.db
+```
+
+Use a separate private database per deployment. It contains app identifiers, installation flags and principal identifiers. Protect it as personal data. Standalone mode has one shared local profile. Entra profiles use the verified tenant, API audience and object ID. Use one server process. Multiple replicas need a shared preference service before rollout.
+
+### Publishing an app
+
+Review the configuration change with the source owner. For a connector, follow the contract below and set `installed_by_default = false` to require opt-in. Existing sources default to installed for compatibility. Set `owner` and `description` for the listing. For a skill add a section like this to a copy of [workspace.toml](workspace.toml) and restart.
+
+```toml
+[skills."Account plan"]
+owner = "Sales enablement"
+description = "Check account plans before a meeting."
+instruction = "List the next account milestones and missing dates."
+audience = ["sales"]
+sources = ["Sales"]
+```
+
+App IDs are derived from type and name. Give materially changed scopes a new name so earlier preferences do not carry over. Remove a listing from configuration and restart to withdraw it. A stored preference never overrides current authorization. Each skill requires a permitted audience, visible dependencies and an approved combination. Each selected source must be installed before execution. No executable uploads, user-supplied endpoints, write tools or approval workflow are provided.
+
+`GET /store/apps` lists visible apps. `PUT /store/apps` accepts only `{"id":"skill:Account plan","installed":true}` or an equivalent ID and Boolean. Use `false` to remove. Submit `{"term":"Northwind","sources":["Sales"],"skill":"Account plan"}` to `POST /ask`. The server supplies the configured instruction. The withdrawal flag suspends catalog reads, changes and reviews. See [ADR 10](adr/0010-app-store.md).
 
 ## Model selection
 

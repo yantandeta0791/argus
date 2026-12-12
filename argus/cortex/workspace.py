@@ -16,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .connectors import adapters, retrieve
 from .identity import Entra, User, verifier
 from .providers import Model, summarize
+from .store import Change, Library, Skill, approved
 
 
 class Strict(BaseModel):
@@ -23,6 +24,7 @@ class Strict(BaseModel):
 
 
 class Ask(Strict):
+    skill: str | None = None
     language: Literal["en", "fr"] = "en"
     question: str = Field(default="Summarize the findings", max_length=400)
     term: str = Field(pattern=r"^[\p{L}\p{N}][\p{L}\p{N} -]{0,79}$")
@@ -31,6 +33,9 @@ class Ask(Strict):
 
 class Source(Strict):
     kind: str
+    installed_by_default: bool = True
+    owner: str = ""
+    description: str = ""
     endpoint: str = ""
     statement: str = ""
     dataset: str = Field(default="", pattern="^[A-Za-z0-9-]+$")
@@ -69,6 +74,18 @@ class Source(Strict):
 
 class Settings(Strict):
     sources: dict[str, Source]
+    skills: dict[str, Skill] = {}
+
+    @model_validator(mode="after")
+    def valid_skills(self):
+        for skill in self.skills.values():
+            if (
+                len(set(skill.sources)) != len(skill.sources)
+                or set(skill.sources) - self.sources.keys()
+            ):
+                raise ValueError("Invalid skill dependencies")
+        return self
+
     entra: Entra | None = None
     model: Model = Model()
     role: str = "sales"
@@ -76,7 +93,13 @@ class Settings(Strict):
     combinations: dict[str, list[list[str]]] = {}
 
 
-def build(config, *, transport=None, withdraw=Path("runs/cortex.withdrawn")):
+def build(
+    config,
+    *,
+    library=":memory:",
+    transport=None,
+    withdraw=Path("runs/cortex.withdrawn"),
+):
     settings = Settings.model_validate(config)
     verify = verifier(settings.entra) if settings.entra else None
 
@@ -90,13 +113,12 @@ def build(config, *, transport=None, withdraw=Path("runs/cortex.withdrawn")):
             },
         )
 
-    def allowed(user, name):
-        src = settings.sources.get(name)
-        return (
-            src
-            and user.role in src.audience
-            and (src.kind == "sample" or bool(user.credentials.get(name)))
-        )
+    def catalog(user):
+        check()
+        return app.state.library.catalog(user, settings)
+
+    def enabled(apps, name):
+        return apps.get("connector:" + name, {}).get("installed", False)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -109,7 +131,11 @@ def build(config, *, transport=None, withdraw=Path("runs/cortex.withdrawn")):
         ) as client:
             app.state.http = client
             app.state.slot = asyncio.Semaphore(16)
-            yield
+            app.state.library = Library(library)
+            try:
+                yield
+            finally:
+                app.state.library.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     if not settings.entra:
@@ -138,6 +164,7 @@ def build(config, *, transport=None, withdraw=Path("runs/cortex.withdrawn")):
         )
         return response
 
+    @app.get("/store")
     @app.get("/")
     async def home():
         return FileResponse(Path(__file__).with_name("workspace.html"))
@@ -151,32 +178,62 @@ def build(config, *, transport=None, withdraw=Path("runs/cortex.withdrawn")):
             pass
         raise HTTPException(503, "Serving suspended")
 
+    @app.get("/store/apps")
+    async def store(user: User = Depends(subject)):
+        return list(catalog(user).values())
+
+    @app.put("/store/apps")
+    async def install(change: Change, user: User = Depends(subject)):
+        item = catalog(user).get(change.id)
+        if not item:
+            raise HTTPException(404)
+        if change.installed and not item["ready"]:
+            raise HTTPException(409)
+        app.state.library.save(user, change)
+        return list(catalog(user).values())
+
     @app.get("/capabilities")
     async def capabilities(user: User = Depends(subject)):
-        check()
+        apps = catalog(user)
+        sources = [n for n in settings.sources if enabled(apps, n)]
+        suggested = sources[:1]
+        for group in settings.combinations.get(user.role, []):
+            if group and all(
+                n in sources and settings.sources[n].kind == "sample" for n in group
+            ):
+                suggested = group
+                break
         return {
+            "suggested": suggested,
             "provider": settings.model.provider,
             "mode": "SYNTHETIC"
-            if all(s.kind == "sample" for s in settings.sources.values())
+            if all(settings.sources[n].kind == "sample" for n in sources)
             else "CONNECTED",
-            "sources": [
-                name for name, src in settings.sources.items() if allowed(user, name)
-            ],
+            "sources": sources,
         }
 
     @app.post("/ask")
     async def ask(query: Ask, user: User = Depends(subject)):
-        check()
-        if len(query.sources) > 1 and not any(
-            set(query.sources) == set(group)
-            for group in settings.combinations.get(user.role, [])
-        ):
+        apps = catalog(user)
+        if not approved(settings, user, query.sources):
             raise HTTPException(403)
         if len(set(query.sources)) != len(query.sources):
             raise HTTPException(400)
-        for name in query.sources:
-            if not allowed(user, name):
+
+        def authorize(current):
+            if not all(enabled(current, n) for n in query.sources):
                 raise HTTPException(403)
+            if query.skill is not None:
+                skill = current.get("skill:" + query.skill)
+                if (
+                    not skill
+                    or not skill["installed"]
+                    or set(skill["sources"]) != set(query.sources)
+                ):
+                    raise HTTPException(403)
+                query.question = skill["instruction"]
+
+        authorize(apps)
         results = await asyncio.gather(
             *(
                 retrieve(
@@ -194,7 +251,7 @@ def build(config, *, transport=None, withdraw=Path("runs/cortex.withdrawn")):
         if len(missing) == len(results):
             raise HTTPException(503, "No available sources")
         hits = [item for result in results if result for item in result]
-        check()
+        authorize(catalog(user))
         model = settings.model
         answer = None
         if (
@@ -205,8 +262,9 @@ def build(config, *, transport=None, withdraw=Path("runs/cortex.withdrawn")):
             )
         ):
             answer = await summarize(app.state.http, model, query, hits)
-        check()
+        authorize(catalog(user))
         return {
+            "instruction": query.question if query.skill is not None else None,
             "unavailable": missing,
             "provider": model.provider,
             "summary": answer,

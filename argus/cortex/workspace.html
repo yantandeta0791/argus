@@ -1,42 +1,1082 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cortex · Research</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f4f5f7;color:#122d3d;font:16px/1.5 system-ui}main,header div{max-width:1040px;margin:auto;padding:24px}header{background:#122d3d;color:white;border-top:5px solid #d83a48}header div{display:flex;align-items:center;justify-content:space-between}h1{margin:0;font-size:27px}h2{font-size:36px;letter-spacing:-1.4px;margin-bottom:8px}p{margin-top:6px}form,article{border:1px solid #d0dbdf;background:white;border-radius:12px;padding:24px;margin:18px 0}input,select,button{background:white;border:1px solid #bccad2;border-radius:6px;color:inherit;padding:12px;font:inherit}form>input{width:100%;margin:5px 0 16px}button{cursor:pointer;background:#06695e;color:white;padding-inline:28px}button:disabled{opacity:.6}label{font-weight:600;font-size:14px}#sources{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 20px}#sources label{background:#e6f1f0;padding:9px;border-radius:6px}input[type=checkbox]{accent-color:#06695e}small{color:#446578}article{border-left:4px solid #11766b;overflow-wrap:anywhere}#status{color:#8f2932}summary{cursor:pointer}
-</style><header><div><h1>Cortex</h1><span id="mode">READ ONLY</span></div></header>
-<main><h2>Review an account</h2><p>Search approved sources. Check each title before relying on an AI summary.</p>
-<details id="auth" hidden><summary>Connect with a delegated test session</summary><input type="password" autocomplete="off" id="token" placeholder="Temporary API access token"><button id="connect">Connect</button></details>
-<form><label for="term">Account or topic</label><input id="term" maxlength="80" required value="Northwind">
-<label for="question">Optional synthesis instructions</label><input id="question" maxlength="400" value="What needs attention before renewal?">
-<label>Sources</label><div id="sources"></div>
-<select id="language" aria-label="Summary language"><option value="en">English</option><option value="fr">Français</option></select>
-<button disabled id="go">Review evidence</button></form>
-<p id="status" role="status"></p><div id="output"></div></main>
-<script>
-const $=id=>document.getElementById(id);
-let token='';
-async function api(path,body){
- const headers={'Content-Type':'application/json'};
- if(token)headers.Authorization='Bearer '+token;
- const r=await fetch(path,{headers,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,redirect:'error',cache:'no-store'});
- if(!r.ok){if(r.status===401)$('auth').hidden=false;throw Error(({401:'Connect with an authorized test session.',403:'This selection is not permitted.',422:'Use a short name with letters, digits, spaces or hyphens.'})[r.status]||'Source unavailable. Try later.')}
- return r.json()
-}
-async function load(){
- $('sources').replaceChildren();$('output').replaceChildren();$('go').disabled=true;
- try{const meta=await api('/capabilities');$('mode').textContent=meta.mode+' · '+meta.provider;
- for(const item of meta.sources){const el=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.value=item;check.checked=meta.mode==='SYNTHETIC'||!$('sources').children.length;el.append(check,' '+item);$('sources').append(el)}
- $('status').textContent=meta.sources.length?'':'No available sources';$('go').disabled=!meta.sources.length
- }catch(e){$('status').textContent=e.message}
-}
-$('connect').onclick=()=>{token=$('token').value;$('token').value='';load()};
-document.querySelector('form').onsubmit=async e=>{
- e.preventDefault();$('go').disabled=true;$('output').replaceChildren();$('status').textContent='Checking sources…';
- const start=performance.now();
- try{const r=await api('/ask',{term:$('term').value,question:$('question').value,language:$('language').value,sources:[...document.querySelectorAll(':checked')].filter(x=>x.type==='checkbox').map(x=>x.value)});
- $('status').textContent=r.evidence.length+' records · '+Math.round(performance.now()-start)+' ms'+(r.unavailable.length?' · Partial results. Unavailable '+r.unavailable.join(', '):'');
- function card(title,text){const a=document.createElement('article'),h=document.createElement('small'),p=document.createElement('p');h.textContent=title;p.textContent=text;a.append(h,p);$('output').append(a)}
- if(r.summary)card('AI draft · verify references',r.summary);
- else if(r.provider!=='off')card('Evidence only','No authorized, valid summary was returned.');
- r.evidence.forEach((x,i)=>card('['+(i+1)+'] '+x.source+' · '+x.id,x.title))
- }catch(e){$('status').textContent=e.message}finally{$('go').disabled=false}
-};load()
-</script></html>
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Cortex</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #191a1c;
+      --panel: #222427;
+      --line: #36383b;
+      --muted: #a6a8af;
+      --accent: #ade5ce;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: #f2f1ed;
+      font:
+        15px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        sans-serif;
+    }
+    header {
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: 238px;
+      background: #121315;
+      padding: 28px 16px 22px;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid #292b2e;
+    }
+    .brand,
+    .flex,
+    .nav,
+    .identity,
+    .line,
+    .toolbar,
+    .tabs,
+    .heading,
+    .item,
+    .icon,
+    .action,
+    .mark {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand {
+      font-weight: 650;
+      letter-spacing: -0.7px;
+      font-size: 23px;
+      margin: 0 12px 36px;
+    }
+    .brand svg {
+      color: var(--accent);
+      width: 30px;
+      height: 30px;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      border: 0;
+      border-radius: 9px;
+      padding: 10px 14px;
+      background: var(--panel);
+      min-width: 0;
+    }
+    button,
+    summary,
+    select {
+      cursor: pointer;
+    }
+    button {
+      background: none;
+      text-align: left;
+    }
+    button:hover:not(:disabled),
+    .nav.active,
+    .item:hover {
+      background: #303236;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .nav {
+      width: 100%;
+      margin: 3px 0;
+      color: #cccdd1;
+    }
+    .nav.active {
+      color: white;
+    }
+    svg {
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+      display: block;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid var(--line);
+      margin: 23px 10px;
+    }
+    .caption {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+      margin: 0 12px 9px;
+    }
+    #shortcuts {
+      overflow-y: auto;
+    }
+    #shortcuts button {
+      font-size: 14px;
+      padding: 9px 13px;
+    }
+    .identity {
+      margin: auto 10px 0;
+      padding-top: 22px;
+      font-size: 14px;
+    }
+    small,
+    p,
+    .sub {
+      color: var(--muted);
+    }
+    small {
+      display: block;
+      font-size: 13px;
+    }
+    main {
+      margin-left: 238px;
+      padding: 58px clamp(24px, 6vw, 115px) 70px;
+    }
+    section,
+    #auth,
+    #status {
+      max-width: 1080px;
+      margin: auto;
+    }
+    h1 {
+      font:
+        500 43px/1.15 Georgia,
+        serif;
+      letter-spacing: -1px;
+      margin: 0 0 10px;
+    }
+    h2 {
+      font-size: 20px;
+      font-weight: 550;
+      letter-spacing: -0.35px;
+      margin: 0;
+    }
+    p {
+      margin: 4px 0 14px;
+    }
+    .toolbar {
+      margin: 30px 0 40px;
+    }
+    .search {
+      flex: 1;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding-left: 14px;
+      border-radius: 10px;
+      gap: 0;
+      min-width: 0;
+      color: var(--muted);
+    }
+    .search input {
+      width: 100%;
+      background: transparent;
+      color: white;
+    }
+    .tabs {
+      gap: 0;
+      border-radius: 10px;
+      padding: 4px;
+      background: var(--panel);
+    }
+    .tabs button {
+      padding: 7px 16px;
+      font-size: 14px;
+      color: #c4c4c8;
+    }
+    .tabs button[aria-pressed="true"] {
+      background: #424448;
+      color: white;
+      box-shadow: 0 1px 3px #0003;
+    }
+    .heading {
+      justify-content: space-between;
+      margin: 34px 0 12px;
+    }
+    .link {
+      padding: 6px 8px;
+      color: #cbcdd1;
+      font-size: 14px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 40px;
+    }
+    #mine {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .item {
+      gap: 15px;
+      padding: 20px 4px;
+      border-radius: 0;
+      border-bottom: 1px solid var(--line);
+      width: 100%;
+      min-width: 0;
+    }
+    #mine .item {
+      border: 1px solid var(--line);
+      padding: 18px;
+      background: var(--panel);
+      border-radius: 13px;
+    }
+    #mine .item:hover {
+      background: #2c2e32;
+    }
+    .copy {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .copy strong {
+      display: block;
+      font-weight: 550;
+      font-size: 16px;
+      letter-spacing: -0.2px;
+    }
+    .copy small {
+      margin-top: 3px;
+      font-size: 14px;
+    }
+    .copy .type {
+      font-size: 12px;
+      margin-top: 7px;
+    }
+    .icon,
+    .action,
+    .mark {
+      justify-content: center;
+      border-radius: 12px;
+      width: 44px;
+      height: 44px;
+      flex-shrink: 0;
+    }
+    .icon svg {
+      width: 24px;
+      height: 24px;
+    }
+    .nav .icon {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+    }
+    .nav .icon svg {
+      width: 15px;
+      height: 15px;
+    }
+    .action {
+      width: 30px;
+      height: 30px;
+      background: #2d2f33;
+      border-radius: 50%;
+    }
+    .mark {
+      width: 24px;
+      height: 24px;
+      color: var(--muted);
+    }
+    .mark svg,
+    .action svg {
+      width: 17px;
+      height: 17px;
+    }
+    .mint {
+      background: #173e36;
+      color: #86eac5;
+    }
+    .iris {
+      background: #383159;
+      color: #c1a8ff;
+    }
+    .blue {
+      background: #1d3653;
+      color: #8bc1ff;
+    }
+    .gold {
+      background: #493520;
+      color: #ffc47b;
+    }
+    .rose {
+      background: #4b2939;
+      color: #ffa2bc;
+    }
+    .sky {
+      background: #143c49;
+      color: #91ddef;
+    }
+    dialog {
+      width: min(450px, 94vw);
+      background: var(--panel);
+      color: inherit;
+      border: 1px solid #45474b;
+      padding: 26px;
+      border-radius: 18px;
+    }
+    dialog::backdrop {
+      background: #060708ad;
+      backdrop-filter: blur(4px);
+    }
+    dialog .heading {
+      margin-top: 0;
+    }
+    dialog h2 {
+      font-size: 25px;
+      margin: 16px 0 6px;
+    }
+    dialog .line {
+      margin-top: 22px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+    dl {
+      border-block: 1px solid var(--line);
+      padding: 16px 0;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 12px;
+      font-size: 14px;
+    }
+    dt {
+      color: var(--muted);
+    }
+    dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    .primary,
+    .primary:hover:not(:disabled) {
+      background: var(--accent);
+      color: #142a22;
+      font-weight: 600;
+    }
+    .primary:hover:not(:disabled) {
+      filter: brightness(1.1);
+    }
+    .remove,
+    #status,
+    #problem {
+      color: #ffaca4;
+    }
+    #status:not(:empty) {
+      padding: 15px 0;
+    }
+    form,
+    article,
+    #auth {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 26px;
+      border-radius: 14px;
+      margin-block: 20px;
+    }
+    form input,
+    form select,
+    #auth input {
+      background: var(--bg);
+      border: 1px solid #45474b;
+    }
+    form > input,
+    form > select {
+      display: block;
+      width: 100%;
+      margin: 5px 0 20px;
+    }
+    #sources {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin: 10px 0 20px;
+    }
+    #sources label {
+      background: var(--bg);
+      padding: 9px;
+      border-radius: 6px;
+    }
+    input[type="checkbox"] {
+      accent-color: var(--accent);
+    }
+    article {
+      border-left: 4px solid var(--accent);
+      overflow-wrap: anywhere;
+    }
+    article p {
+      color: inherit;
+      margin: 8px 0 0;
+    }
+    #auth input {
+      margin-top: 12px;
+    }
+    #auth button {
+      background: var(--bg);
+    }
+    @media (max-width: 1150px) {
+      header {
+        width: 202px;
+      }
+      main {
+        margin-left: 202px;
+        padding-inline: 35px;
+      }
+      #mine .item {
+        padding: 13px;
+        gap: 8px;
+      }
+      .grid {
+        column-gap: 22px;
+      }
+    }
+    @media (max-width: 940px) {
+      header {
+        position: static;
+        width: 100%;
+        flex-direction: row;
+        align-items: center;
+        padding: 10px 16px;
+        gap: 4px;
+      }
+      header hr,
+      .caption,
+      #shortcuts,
+      .identity {
+        display: none;
+      }
+      .brand {
+        margin: 0 auto 0 0;
+        font-size: 18px;
+        gap: 7px;
+      }
+      .nav {
+        width: auto;
+        font-size: 14px;
+        padding: 8px;
+        gap: 6px;
+      }
+      main {
+        margin: 0;
+        padding: 32px 20px;
+      }
+    }
+    @media (max-width: 720px) {
+      .grid,
+      #mine {
+        grid-template-columns: 1fr;
+      }
+      .toolbar {
+        flex-wrap: wrap;
+        margin: 20px 0;
+      }
+      .search {
+        flex-basis: 100%;
+      }
+      .tabs {
+        flex: 1;
+      }
+      .tabs button {
+        flex: 1;
+        text-align: center;
+        padding-inline: 8px;
+      }
+      h1 {
+        font-size: 35px;
+      }
+      .nav svg {
+        display: none;
+      }
+      #mine .item {
+        gap: 12px;
+      }
+      .heading {
+        margin-top: 26px;
+      }
+      .line {
+        flex-wrap: wrap;
+      }
+      .item {
+        padding-block: 16px;
+      }
+      form {
+        padding: 17px;
+      }
+    }
+    @media (max-width: 440px) {
+      .brand span {
+        display: none;
+      }
+    }
+  </style>
+  <header>
+    <div class="brand">
+      <svg
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="3"
+      >
+        <ellipse id="leaf" cx="16" cy="16" rx="6" ry="14" />
+        <use href="#leaf" transform="rotate(60 16 16)" />
+        <use href="#leaf" transform="rotate(120 16 16)" /></svg
+      ><span>Cortex</span>
+    </div>
+    <button class="nav" id="workNav">Workspace</button>
+    <button class="nav" id="storeNav">App store</button>
+    <button class="nav" id="libraryNav">My apps</button>
+    <hr />
+    <div class="caption">Installed</div>
+    <div id="shortcuts"></div>
+    <div class="identity">
+      <div id="shield"></div>
+      <div>Read-only access<small id="mode"></small></div>
+    </div>
+  </header>
+  <main>
+    <details id="auth" hidden>
+      <summary>Connect with a delegated test session</summary>
+      <input
+        type="password"
+        autocomplete="off"
+        id="token"
+        placeholder="Temporary API access token"
+      /><button id="connect">Connect</button>
+    </details>
+    <section id="store" hidden>
+      <h1 id="title">App store</h1>
+      <p id="intro"></p>
+      <div class="toolbar">
+        <label class="flex search" id="searchIcon"
+          ><input
+            type="search"
+            id="search"
+            placeholder="Search apps and skills"
+            aria-label="Search apps and skills"
+        /></label>
+        <div class="tabs" id="tabs">
+          <button data-kind="all" aria-pressed="true">All</button
+          ><button data-kind="connector" aria-pressed="false">Connectors</button
+          ><button data-kind="skill" aria-pressed="false">Skills</button>
+        </div>
+      </div>
+      <div id="personal">
+        <div class="heading">
+          <h2>Your apps</h2>
+          <button class="link" id="show">Show all &nbsp; →</button>
+        </div>
+        <div id="mine" class="grid"></div>
+      </div>
+      <div id="available">
+        <div class="heading"><h2 id="group">Discover</h2></div>
+        <div id="cards" class="grid"></div>
+      </div>
+      <div id="setup">
+        <div class="heading"><h2>Available through IT</h2></div>
+        <p>These integrations require administrator setup.</p>
+        <div id="directory" class="grid"></div>
+      </div>
+      <p id="empty" role="status"></p>
+    </section>
+    <section id="work" hidden>
+      <h1>Review an account</h1>
+      <p>
+        Search approved sources. Check each title before relying on an AI
+        summary.
+      </p>
+      <form>
+        <label for="skill">Skill</label
+        ><select id="skill"></select>
+        <label for="term">Account or topic</label
+        ><input id="term" maxlength="80" required value="Northwind" />
+        <label for="question">Synthesis instructions</label
+        ><input
+          id="question"
+          maxlength="400"
+          value="What needs attention before renewal?"
+        />
+        <label>Sources</label>
+        <div id="sources"></div>
+        <div class="line">
+          <select id="language" aria-label="Summary language">
+            <option value="en">English</option>
+            <option value="fr">Français</option>
+          </select>
+          <button class="primary" disabled id="go">Review evidence</button>
+        </div>
+      </form>
+      <div id="output"></div>
+    </section>
+    <p id="status" role="status"></p>
+  </main>
+  <dialog id="detail" aria-labelledby="name">
+    <div class="heading">
+      <div id="badge"></div>
+      <button id="close" aria-label="Close"></button>
+    </div>
+    <h2 id="name"></h2>
+    <p id="description"></p>
+    <dl id="permissions"></dl>
+    <small id="note"></small>
+    <p id="problem" role="alert"></p>
+    <div id="actions" class="line"></div>
+  </dialog>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const paths = {
+      work: "M4 4h16v13H9l-5 4z M8 9h8 M8 13h5",
+      store: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 17h6 M17 14v6",
+      library: "M4 5v15 M9 5v15 M14 5l5 15",
+      search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",
+      shield: "M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 12l3 3 5-6",
+      plus: "M5 12h14 M12 5v14",
+      close: "M6 6l12 12 M18 6L6 18",
+      next: "M9 6l6 6-6 6",
+      connector: "M8 3v5 M16 3v5 M5 8h14v3a7 7 0 0 1-14 0z M12 18v4",
+      skill: "M10 3q1 9 9 10-8 1-9 9-1-8-8-9 7-1 8-10z M19 2v6 M16 5h6",
+      Sales: "M4 20V4 M4 20h17 M7 15l5-6 3 3 6-8 M16 4h5v5",
+      Support: "M4 15v-4a8 8 0 1 1 16 0v5q0 5-7 5 M4 11h3v6H4z M20 11h-3v6h3z",
+      Operations: "M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10 M8 5l9 5",
+      "Field notes": "M6 3h13v18H6z M4 7h4 M4 12h4 M4 17h4 M11 8h5 M11 12h4",
+      "Product catalog": "M3 4h8l10 10-7 7L3 10z M7 7h1",
+      "Case review": "M9 5H5v16h14V5h-4 M9 3h6v4H9z M8 14l3 3 5-6",
+      "Delivery check":
+        "M2 6h12v12H8 M4 18H2V6 M14 10h4l4 5v3h-2 M14 18h2 M8 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M20 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+      "Visit planner": "M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M9 16l2 2 5-5",
+      Outlook: "M3 5h18v14H3z M3 6l9 7 9-7",
+    };
+    const hues = {
+      Sales: "mint",
+      Support: "blue",
+      Operations: "gold",
+      "Field notes": "sky",
+      "Product catalog": "rose",
+      "Case review": "rose",
+      "Visit planner": "mint",
+      "Delivery check": "blue",
+    };
+    function el(tag, text = "", cls = "") {
+      const n = document.createElement(tag);
+      n.className = cls;
+      n.textContent = text;
+      return n;
+    }
+    function icon(key) {
+      const ns = "http://www.w3.org/2000/svg",
+        s = document.createElementNS(ns, "svg"),
+        p = document.createElementNS(ns, "path");
+      for (const [k, v] of Object.entries({
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": 1.7,
+        "stroke-linejoin": "round",
+        "stroke-linecap": "round",
+        "aria-hidden": true,
+      }))
+        s.setAttribute(k, v);
+      p.setAttribute("d", paths[key]);
+      s.append(p);
+      return s;
+    }
+    function badge(a) {
+      const n = el(
+        "span",
+        "",
+        "icon " + (hues[a.name] || (a.kind === "skill" ? "iris" : "blue")),
+      );
+      n.append(icon(Object.hasOwn(paths, a.name) ? a.name : a.kind));
+      return n;
+    }
+    for (const [id, key] of Object.entries({
+      workNav: "work",
+      storeNav: "store",
+      libraryNav: "library",
+      searchIcon: "search",
+      shield: "shield",
+      close: "close",
+    }))
+      $(id).prepend(icon(key));
+    const adapters = [
+      ["Outlook", "Search mailbox subjects."],
+      ["Jira", "Find issue summaries."],
+      ["Confluence", "Look up page titles."],
+      ["Salesforce", "Find matching accounts."],
+      ["Dynamics", "Look up CRM accounts."],
+      ["Power BI", "Review approved reporting measures."],
+      ["Databricks", "Search an approved data projection."],
+    ].map(([name, description]) => ({
+      name,
+      description,
+      kind: "connector",
+      setup: true,
+      adapter: name.toLowerCase().replace(" ", ""),
+    }));
+    let apps = [],
+      token = "",
+      meta = null,
+      kind = "all",
+      busy = false;
+    const installed = () => apps.filter((a) => a.installed);
+    async function api(path, body, method = "GET") {
+      const headers = { "Content-Type": "application/json" };
+      if (token) headers.Authorization = "Bearer " + token;
+      const r = await fetch(path, {
+        headers,
+        method,
+        body: body ? JSON.stringify(body) : undefined,
+        redirect: "error",
+        cache: "no-store",
+      });
+      if (!r.ok) {
+        if (r.status === 401) {
+          $("auth").hidden = false;
+          $("auth").open = true;
+          $("detail").close();
+          token = "";
+          meta = null;
+          apps = [];
+          render();
+        }
+        throw Error(
+          {
+            401: "Connect with an authorized test session.",
+            403: "This selection is not permitted.",
+            404: "This app is no longer available.",
+            409: "Install the required connectors first.",
+            422: "Use a short name with letters, digits, spaces or hyphens.",
+          }[r.status] || "Service unavailable. Try later.",
+        );
+      }
+      return r.json();
+    }
+    function card(a, compact = false) {
+      const n = el("button", "", "item"),
+        copy = el("span", "", "copy"),
+        end = el("span", "", a.installed || a.setup ? "mark" : "action");
+      copy.append(
+        el("strong", a.name),
+        el(
+          "small",
+          compact
+            ? a.kind === "skill"
+              ? "Skill"
+              : "Connector"
+            : a.description,
+        ),
+      );
+      if (!compact && !a.setup)
+        copy.append(
+          el(
+            "small",
+            (a.kind === "skill" ? "Skill" : "Connector") +
+              " · " +
+              a.owner +
+              (a.ready ? "" : " · Requires setup"),
+            "type",
+          ),
+        );
+      end.append(icon(a.installed || a.setup ? "next" : "plus"));
+      n.append(badge(a), copy, end);
+      n.onclick = () => details(a);
+      return n;
+    }
+    function filter() {
+      const library = location.hash === "#library",
+        q = $("search").value.trim().toLowerCase();
+      const match = (a) =>
+        (kind === "all" || a.kind === kind) &&
+        [a.name, a.description, a.owner, a.adapter, ...(a.sources || [])]
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+      const mine = installed().filter(match),
+        available = apps.filter((a) => !a.installed && match(a));
+      const directory = adapters.filter(
+        (a) => match(a) && !apps.some((x) => x.adapter === a.adapter),
+      );
+      $("personal").hidden = library || !mine.length;
+      $("mine").replaceChildren(...mine.slice(0, 3).map((a) => card(a, true)));
+      $("available").hidden = !(library ? mine : available).length;
+      $("group").textContent = library ? "Installed" : "Discover";
+      $("cards").replaceChildren(
+        ...(library ? mine : available).map((a) => card(a)),
+      );
+      $("setup").hidden = library || !directory.length;
+      $("directory").replaceChildren(...directory.map((a) => card(a)));
+      $("empty").textContent =
+        mine.length || (!library && (available.length || directory.length))
+          ? ""
+          : library && !q && kind === "all"
+            ? "No apps installed. Visit the app store to add one."
+            : "No matches. Try a different search or filter.";
+    }
+    function action(label, cls, fn) {
+      const b = el("button", label, cls);
+      b.onclick = fn;
+      $("actions").append(b);
+      return b;
+    }
+    function details(a) {
+      const dlg = $("detail");
+      $("name").textContent = a.name;
+      $("description").textContent = a.description;
+      $("badge").replaceChildren(badge(a));
+      $("problem").textContent = "";
+      $("actions").replaceChildren();
+      $("permissions").replaceChildren();
+      const row = (k, v) => $("permissions").append(el("dt", k), el("dd", v));
+      if (a.setup) {
+        row("Type", "Connector");
+        row("Status", "Administrator setup required");
+        $("note").textContent =
+          "Ask your workspace administrator to register a read-only " +
+          a.name +
+          " connection and assign your access. This listing is for discovery only.";
+        action("Done", "primary", () => dlg.close());
+      } else {
+        row("Published by", a.owner);
+        row("Type", a.kind === "skill" ? "Skill" : "Connector · " + a.adapter);
+        row("Read access", a.sources.join(", "));
+        row(
+          "AI summary",
+          a.inference
+            ? meta.provider + " · receives instructions, topic and titles"
+            : "Off · evidence only",
+        );
+        if (a.instruction) row("Instructions", a.instruction);
+        const required = a.sources.filter(
+          (n) =>
+            !installed().some((d) => d.kind === "connector" && d.name === n),
+        );
+        const deps = installed().filter(
+          (d) => d.kind === "skill" && d.sources.includes(a.name),
+        );
+        $("note").textContent = !a.ready
+          ? "Install first: " + required.join(", ")
+          : a.kind === "connector" && a.installed && deps.length
+            ? "Removing this connector pauses " +
+              deps.map((d) => d.name).join(", ") +
+              "."
+            : "Only your library changes. Access stays read-only. Data is retrieved when you submit a review.";
+        if (a.installed) action("Remove", "remove", () => change(a, false));
+        else action("Cancel", "", () => dlg.close());
+        if (!a.ready)
+          action("View " + required[0], "primary", () =>
+            details(apps.find((d) => d.id === "connector:" + required[0])),
+          );
+        else if (a.installed)
+          action("Open in workspace", "primary", () => {
+            dlg.close();
+            navigate("/", a);
+          });
+        else action("Install", "primary", () => change(a, true));
+      }
+      if (!dlg.open) dlg.showModal();
+    }
+    async function change(a, value) {
+      if (busy) return;
+      busy = true;
+      try {
+        apps = await api("/store/apps", { id: a.id, installed: value }, "PUT");
+        meta = await api("/capabilities");
+        render();
+        if ($("detail").open) {
+          if (value) details(apps.find((x) => x.id === a.id));
+          else $("detail").close();
+        }
+      } catch (e) {
+        $($("detail").open ? "problem" : "status").textContent = e.message;
+      } finally {
+        busy = false;
+      }
+    }
+    $("close").onclick = () => $("detail").close();
+    $("search").oninput = filter;
+    function select(k) {
+      kind = k;
+      for (const b of $("tabs").children)
+        b.setAttribute("aria-pressed", String(b.dataset.kind === k));
+      filter();
+    }
+    for (const b of $("tabs").children)
+      b.onclick = () => select(b.dataset.kind);
+    function navigate(url, a) {
+      history.pushState(null, "", url);
+      route(a);
+    }
+    function route(a) {
+      $("search").value = "";
+      select("all");
+      $("status").textContent = "";
+      render(a);
+      scrollTo(0, 0);
+    }
+    window.onpopstate = () => route();
+    $("workNav").onclick = () => navigate("/");
+    $("storeNav").onclick = () => navigate("/store");
+    $("libraryNav").onclick = $("show").onclick = () =>
+      navigate("/store#library");
+    let revision = 0;
+    function render(a) {
+      revision++;
+      const store = location.pathname === "/store",
+        lib = store && location.hash === "#library";
+      for (const id of ["workNav", "storeNav", "libraryNav"])
+        $(id).classList.toggle(
+          "active",
+          id === (lib ? "libraryNav" : store ? "storeNav" : "workNav"),
+        );
+      document.title =
+        (lib ? "My apps" : store ? "App store" : "Workspace") + " · Cortex";
+      $("work").hidden = store || !meta;
+      $("store").hidden = !store || !meta;
+      $("title").textContent = lib ? "My apps" : "App store";
+      $("intro").textContent = lib
+        ? "Manage your installed connectors and skills."
+        : "Explore approved connectors and skills for your workspace.";
+      $("mode").textContent =
+        meta?.mode === "SYNTHETIC"
+          ? "Sample data"
+          : meta?.mode === "CONNECTED"
+            ? "Connected"
+            : "";
+      $("shortcuts").replaceChildren(
+        ...installed().map((app) => {
+          const b = el("button", app.name, "nav");
+          b.prepend(badge(app));
+          b.onclick = () => (app.ready ? navigate("/", app) : details(app));
+          return b;
+        }),
+      );
+      filter();
+      $("output").replaceChildren();
+      $("sources").replaceChildren();
+      $("skill").replaceChildren(
+        new Option("Custom review", ""),
+        ...installed()
+          .filter((d) => d.kind === "skill" && d.ready)
+          .map((d) => new Option(d.name, d.id)),
+      );
+      if (a?.kind === "skill") $("skill").value = a.id;
+      setupReview(a);
+    }
+    function setupReview(a) {
+      const skill = apps.find((x) => x.id === $("skill").value),
+        connectors = installed().filter((x) => x.kind === "connector");
+      $("question").value =
+        skill?.instruction || "What needs attention before renewal?";
+      $("question").readOnly = !!skill;
+      const selected = skill?.sources || (a ? [a.name] : meta?.suggested || []);
+      $("sources").replaceChildren(
+        ...connectors.map((x) => {
+          const label = el("label"),
+            check = el("input");
+          check.type = "checkbox";
+          check.value = x.name;
+          check.checked = selected.includes(x.name);
+          check.disabled = !!skill;
+          label.append(check, " " + x.name);
+          return label;
+        }),
+      );
+      $("go").disabled = !connectors.length;
+      if (!connectors.length)
+        $("sources").textContent =
+          "Install a connector from the app store to get started.";
+    }
+    $("skill").onchange = () => {
+      revision++;
+      $("output").replaceChildren();
+      $("status").textContent = "";
+      setupReview();
+    };
+    async function load() {
+      try {
+        meta = await api("/capabilities");
+        apps = await api("/store/apps");
+        $("auth").hidden = true;
+        route();
+      } catch (e) {
+        $("status").textContent = e.message;
+      }
+    }
+    $("connect").onclick = () => {
+      token = $("token").value;
+      $("token").value = "";
+      load();
+    };
+    document.querySelector("form").onsubmit = async (e) => {
+      e.preventDefault();
+      if (!document.querySelector("#sources input:checked")) {
+        $("status").textContent = "Choose at least one source.";
+        return;
+      }
+      $("go").disabled = true;
+      $("output").replaceChildren();
+      $("status").textContent = "Checking sources…";
+      const start = performance.now(),
+        current = ++revision;
+      try {
+        const r = await api(
+          "/ask",
+          {
+            term: $("term").value,
+            question: $("question").value,
+            skill: apps.find((x) => x.id === $("skill").value)?.name,
+            language: $("language").value,
+            sources: [
+              ...document.querySelectorAll("#sources input:checked"),
+            ].map((x) => x.value),
+          },
+          "POST",
+        );
+        if (current !== revision) return;
+        $("status").textContent = "";
+        $("output").append(
+          el(
+            "p",
+            r.evidence.length +
+              (r.evidence.length === 1 ? " record · " : " records · ") +
+              Math.round(performance.now() - start) +
+              " ms" +
+              (r.unavailable.length
+                ? " · Partial results. Unavailable " + r.unavailable.join(", ")
+                : ""),
+            "results",
+          ),
+        );
+        function record(title, text) {
+          const a = el("article");
+          a.append(el("small", title), el("p", text));
+          $("output").append(a);
+        }
+        if (r.summary) record("AI draft · verify references", r.summary);
+        else if (r.provider !== "off")
+          record("Evidence only", "No authorized, valid summary was returned.");
+        else if (r.instruction)
+          record("Review checklist · AI off", r.instruction);
+        r.evidence.forEach((x, i) =>
+          record("[" + (i + 1) + "] " + x.source + " · " + x.id, x.title),
+        );
+      } catch (e) {
+        if (current === revision || !meta) $("status").textContent = e.message;
+      } finally {
+        if (current === revision) $("go").disabled = false;
+      }
+    };
+    load();
+  </script>
+</html>

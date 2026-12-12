@@ -11,6 +11,7 @@ sales = [["Sales","Support","Operations"]]
 [sources.Sales]
 kind = "sample"
 domain = "sales"
+description = "Find account plans and renewal dates."
 audience = ["sales"]
 inference = ["local"]
 titles = ["Northwind · Renewal review in 14 days","Alpine · Account planning"]
@@ -18,6 +19,7 @@ titles = ["Northwind · Renewal review in 14 days","Alpine · Account planning"]
 [sources.Support]
 kind = "sample"
 domain = "support"
+description = "Check open customer cases."
 audience = ["sales"]
 inference = ["local"]
 titles = ["Northwind · Delivery case still open"]
@@ -25,6 +27,7 @@ titles = ["Northwind · Delivery case still open"]
 [sources.Operations]
 kind = "sample"
 domain = "fulfilment"
+description = "Track replacement and delivery updates."
 audience = ["sales"]
 inference = ["local"]
 titles = ["Northwind · Replacement scheduled Friday"]
@@ -34,3 +37,48 @@ kind = "sample"
 domain = "finance"
 audience = ["controller"]
 titles = ["Northwind · Internal planning"]
+
+[sources."Field notes"]
+kind = "sample"
+domain = "sales"
+owner = "Field sales"
+description = "Search notes from recent customer visits."
+audience = ["sales"]
+installed_by_default = false
+titles = ["Northwind · Site visit requested for Thursday"]
+
+[sources."Product catalog"]
+kind = "sample"
+domain = "merchandising"
+description = "Look up product ranges by account."
+audience = ["sales"]
+installed_by_default = false
+titles = ["Northwind · Recycled paper assortment"]
+
+[skills."Renewal brief"]
+owner = "Sales enablement"
+description = "Bring account dates, open cases and deliveries together."
+instruction = "Identify the renewal date, open service risks and pending deliveries. Flag missing evidence."
+audience = ["sales"]
+sources = ["Sales","Support","Operations"]
+
+[skills."Case review"]
+owner = "Customer care"
+description = "Identify unresolved issues before a customer call."
+instruction = "List open support cases and highlight what still needs confirmation."
+audience = ["sales"]
+sources = ["Support"]
+
+[skills."Delivery check"]
+owner = "Operations"
+description = "Check shipment commitments and replacement dates."
+instruction = "Summarize confirmed delivery dates and unresolved fulfilment questions."
+audience = ["sales"]
+sources = ["Operations"]
+
+[skills."Visit planner"]
+owner = "Field sales"
+description = "Turn field notes into a checklist for your next visit."
+instruction = "List visit requests and identify details to confirm before travelling."
+audience = ["sales"]
+sources = ["Field notes"]
