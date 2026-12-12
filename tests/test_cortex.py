@@ -20,3 +20,57 @@ def test_trade_bridge():
     assert result["scope"] == "Ontario · Retail · Office"
     assert result["weeks"] == ["2026-W40", "2026-W41"]
     assert "caus" in result["answer"].lower()
+
+
+def test_operations_gets_only_stockouts():
+    assert ask(role="operations").status_code == 403
+    result = ask("stockouts", role="operations").json()
+    assert result["changes"] == {"stockout_pp": 4}
+    assert "profit" not in str(result)
+    assert ask(role="unassigned").status_code == 403
+    assert (
+        TestClient(create_app(role="operations"))
+        .post("/review", json={"question": "profit", "role": "director"})
+        .status_code
+        == 422
+    )
+
+
+import pytest
+from argus.cortex import local
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        local()[:1],
+        local() * 2,
+        [local()[0]] * 2,
+        [local()[0], (*local()[1][:4], "pending")],
+    ],
+)
+def test_bad_snapshot(rows):
+    assert ask(source=lambda: rows).status_code == 503
+
+
+def test_zero_denominator():
+    data = local()
+    data[0] = (data[0][0], 0, 0, 3, "closed")
+    changes = ask(source=lambda: data).json()["changes"]
+    assert changes["margin_bps"] is None and changes["sales_pct"] is None
+
+
+def test_withdrawal_during_query(tmp_path, caplog):
+    stop = tmp_path / "withdraw"
+
+    def read():
+        stop.touch()
+        return local()
+
+    with caplog.at_level("INFO", logger="cortex"):
+        response = ask("promotion REVIEW_PRIVATE", source=read, withdraw=stop)
+    assert response.status_code == 503
+    assert response.headers["x-decision-id"] in caplog.text
+    assert "REVIEW_PRIVATE" not in caplog.text
+    assert "changes" not in response.text

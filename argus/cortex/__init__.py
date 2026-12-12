@@ -2,7 +2,13 @@
 
 from decimal import Decimal
 import sqlite3
-from fastapi import FastAPI
+from pathlib import Path
+import logging
+import uuid
+from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException
+from argus.security.permission.enforcer import PermissionEnforcer
+from argus.security.exceptions import PermissionDeniedError
 from pydantic import BaseModel, ConfigDict, Field
 
 SQL = """SELECT '2026-W40' AS week, 1000000 AS sales, 300000 AS profit, 3 AS stockout_pct, 'closed' AS state
@@ -24,14 +30,14 @@ def compare(rows):
     old, new = rows
     s, p, o = map(Decimal, old[1:4])
     t, q, n = map(Decimal, new[1:4])
-    effect = (t - s) * p / s
+    effect = (t - s) * p / s if s and t else None
     changes = dict(
-        sales_pct=(t - s) * 100 / s,
+        sales_pct=(t - s) * 100 / s if s else None,
         profit_cad=q - p,
         stockout_pp=n - o,
-        margin_bps=(q / t - p / s) * 10000,
+        margin_bps=(q / t - p / s) * 10000 if t and s else None,
         sales_effect_cad=effect,
-        rate_effect_cad=q - p - effect,
+        rate_effect_cad=q - p - effect if effect is not None else None,
     )
     return dict(
         changes=changes,
@@ -43,11 +49,62 @@ def compare(rows):
     )
 
 
-def create_app():
+def create_app(role="director", source=local, withdraw=Path("runs/cortex.withdrawn")):
+    grants = PermissionEnforcer(
+        {
+            "rules": [
+                {"role": r, "tool": tool}
+                for r, tool in [
+                    ("director", "trade"),
+                    ("director", "stock"),
+                    ("operations", "stock"),
+                ]
+            ]
+        }
+    )
     app = FastAPI()
+
+    @app.middleware("http")
+    async def decision(request, call_next):
+        def blocked():
+            try:
+                withdraw.stat()
+            except FileNotFoundError:
+                return False
+            except OSError:
+                return True
+            return True
+
+        if request.url.path != "/review":
+            return await call_next(request)
+        ref = uuid.uuid4().hex
+        response = None if blocked() else await call_next(request)
+        if response is None or blocked():
+            response = JSONResponse({"detail": "Release unavailable"}, 503)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Decision-ID"] = ref
+        logging.getLogger("cortex").info(
+            "decision=%s role=%s status=%s", ref, role, response.status_code
+        )
+        return response
 
     @app.post("/review")
     def review(body: Question):
-        return compare(local())
+        tool = "stock" if body.question == "stockouts" else "trade"
+        try:
+            grants.enforce(role, tool)
+        except PermissionDeniedError:
+            raise HTTPException(403, "Access denied") from None
+        rows = source()
+        if len(rows) != 2 or any(
+            len(row) != 5 or row[0] != week or row[4] != "closed"
+            for row, week in zip(rows, ("2026-W40", "2026-W41"))
+        ):
+            raise HTTPException(503, "Invalid release")
+        result = compare(rows)
+        if tool == "stock":
+            result["changes"] = {"stockout_pp": result["changes"]["stockout_pp"]}
+            result["owner"] = "Supply Chain"
+        return result
 
     return app
