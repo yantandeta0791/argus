@@ -139,6 +139,7 @@ Object.assign(paths, {
   doc: "M5 2h9l5 5v15H5zM13 2v6h6M9 12h6M9 16h4",
 });
 const titles = {
+  discover: "Discover",
   projects: "Projects",
   project: "Projects",
   knowledge: "Knowledge",
@@ -161,7 +162,7 @@ function topbar() {
         `<button class="${page === p ? "on" : ""}" data-page="${p}" title="${p}">${ico(navIcons[i], 17)}<span>${p}</span></button>`,
     )
     .join("");
-  return ` ${sky()}<header>${brand()}<nav>${choices}</nav><div class="spacer"></div><button class="skySwitch" data-act="light" title="Change palette" aria-label="Change palette"><span class="paint ${theme}"></span></button>${desk.admin ? `<button class="goAdmin ${screen === "admin" ? "active" : ""}" title="Administration" aria-label="Administration" data-go="admin">${ico("shield", 21)}</button>` : ""}${identity()}<button class="goMenu" aria-label="Open navigation" data-act="menu">${ico("menu")}</button></header>`;
+  return ` ${sky()}<header>${brand()}<nav>${choices}</nav><div class="spacer"></div><button class="goDiscover ${screen==="discover"?"active":""}" data-discover="All" title="Discover (⌘ K / Ctrl K)" aria-label="Discover">${ico("search",20)}</button><button class="skySwitch" data-act="light" title="Change palette" aria-label="Change palette"><span class="paint ${theme}"></span></button>${desk.admin ? `<button class="goAdmin ${screen === "admin" ? "active" : ""}" title="Administration" aria-label="Administration" data-go="admin">${ico("shield", 21)}</button>` : ""}${identity()}<button class="goMenu" aria-label="Open navigation" data-act="menu">${ico("menu")}</button></header>`;
 }
 
 const stamp = (icon, tint = 0) =>

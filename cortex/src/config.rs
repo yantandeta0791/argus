@@ -11,6 +11,8 @@ pub struct Config {
     #[serde(default)]
     pub knowledge: IndexMap<String, Asset>,
     #[serde(default)]
+    pub featured: Vec<String>,
+    #[serde(default)]
     pub combinations: HashMap<String, Vec<Vec<String>>>,
     #[serde(default)]
     pub model: Model,
@@ -229,6 +231,12 @@ impl Config {
             || c.combinations.values().flatten().any(|v| !valid(v))
         {
             return Err("Invalid asset, skill or combination");
+        }
+        if c.featured
+            .iter()
+            .any(|name| !c.knowledge.contains_key(name))
+        {
+            return Err("Unknown featured asset");
         }
         Ok(c)
     }

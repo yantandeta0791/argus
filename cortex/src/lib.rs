@@ -234,6 +234,15 @@ fn build(
             }),
         )
         .route(
+            "/ui/flows.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript")],
+                    include_str!("../ui/flows.js"),
+                )
+            }),
+        )
+        .route(
             "/ui/iris.css",
             get(|| async {
                 (

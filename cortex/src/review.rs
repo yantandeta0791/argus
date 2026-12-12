@@ -1,9 +1,12 @@
+use crate::db::POLICY;
 use crate::{db::Catalog, desk::Ask, *};
-use axum::routing::post;
+use axum::routing::{post, put};
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/ask", post(ask))
         .route("/conversations", post(chat))
+        .route("/feedback", put(feedback))
+        .route("/admin/traces", get(traces))
 }
 
 async fn ask(State(app): State<App>, Extension(u): Extension<User>, Json(q): Json<Ask>) -> Reply {
@@ -39,6 +42,7 @@ pub async fn execute(
     persist: bool,
     agent: Option<String>,
 ) -> Reply {
+    let started = std::time::Instant::now();
     q.validate()?;
     let initial = app.check(&u, &q).await?;
     let original = json!(q);
@@ -85,7 +89,34 @@ pub async fn execute(
             "unavailable": missing
         });
         if persist {
-            let chat = db.save(&u.principal, "chat", None, json!({"query":original}))?;
+            let trace = db.save(
+                POLICY,
+                "trace",
+                None,
+                json!({
+                    "records": hits.len(),
+                    "sources": q.sources.len(),
+                    "missing": missing.len(),
+                    "mode": if summary.is_some() { c.model.provider.as_str() } else { "off" },
+                    "agent": agent.is_some(),
+                    "rating": null,
+                    "elapsed_ms": started.elapsed().as_millis()
+                }),
+            )?;
+            db.0.execute(
+                "DELETE FROM desk WHERE rowid IN (
+                    SELECT rowid FROM desk WHERE principal=? AND kind='trace'
+                    ORDER BY rowid DESC LIMIT -1 OFFSET 100
+                )",
+                [POLICY],
+            )?;
+            response["trace"] = trace["id"].clone();
+            let chat = db.save(
+                &u.principal,
+                "chat",
+                None,
+                json!({"query": original, "trace": trace["id"]}),
+            )?;
             response["chat"] = chat["id"].clone();
             if let Some(name) = agent {
                 db.save(
@@ -105,4 +136,46 @@ pub async fn execute(
         Ok(Json(response))
     })
     .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Feedback {
+    chat: String,
+    rating: String,
+}
+
+async fn feedback(
+    State(app): State<App>,
+    Extension(u): Extension<User>,
+    Json(data): Json<Feedback>,
+) -> Reply {
+    if !matches!(data.rating.as_str(), "helpful" | "needs_review") {
+        return Err(INVALID);
+    }
+    app.db(move |db, c| {
+        let chat = db.one(&u.principal, "chat", &data.chat)?;
+        let q: Ask = serde_json::from_value(chat["query"].clone())?;
+        authorize(c, &u, &db.catalog(c, &u)?, &q)?;
+        let trace = chat["trace"].as_str().ok_or(CONFLICT)?;
+        // Updating in place preserves the creation order used for retention.
+        let updated = db.0.execute(
+            "UPDATE desk SET body=json_set(body,'$.rating',?)
+             WHERE principal=? AND kind='trace' AND id=?",
+            [data.rating.as_str(), POLICY, trace],
+        )?;
+        if updated != 1 {
+            return Err(CONFLICT);
+        }
+        Ok(Json(json!({"rating":data.rating})))
+    })
+    .await
+}
+
+async fn traces(State(app): State<App>, Extension(u): Extension<User>) -> Reply {
+    if !u.admin {
+        return Err(DENIED);
+    }
+    app.db(|db, _| Ok(Json(Value::Array(db.rows(POLICY, "trace")?))))
+        .await
 }

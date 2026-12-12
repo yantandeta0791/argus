@@ -26,6 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
+      - name: Verify embedded TypeScript output
+        run: |
+          npx --yes --package=typescript@5.6.3 tsc --strict --target ES2022 --module none --lib ES2022,DOM --outFile cortex/ui/flows.js cortex/ui/flows.ts
+          git diff --exit-code -- cortex/ui/flows.js
       - run: cargo fmt --manifest-path cortex/Cargo.toml --check
       - run: cargo clippy --manifest-path cortex/Cargo.toml --all-targets --locked -- -D warnings
       - run: cargo test --manifest-path cortex/Cargo.toml --locked

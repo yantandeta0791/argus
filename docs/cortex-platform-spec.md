@@ -15,3 +15,7 @@ Use HTTP and the rendered browser as the public test boundaries. Verify durable 
 ## Rust runtime
 
 Replace the workspace, trade review, benchmark and smoke commands with a native Rust CLI. Test the HTTP and browser interfaces, persistent records across restart, role and model boundaries, malformed source replies and explicit withdrawal. The release image must be able to start without Python. See [ADR 12](adr/0012-cortex-runtime.md).
+
+## Discovery and reuse
+
+Exercise the HTTP API and the rendered browser at desktop and mobile widths. Find a metric by topic, filter by source, inspect ownership, pin it, reload and check visibility after connector removal. Save a review as an agent without reissuing the query. Rate an answer and verify restricted trace access and content minimization. See [ADR 13](adr/0013-iris-discovery.md).

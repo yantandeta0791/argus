@@ -407,3 +407,168 @@ async fn every_published_demo_source_has_evidence() {
         assert_eq!(&result["evidence"][0]["source"], name);
     }
 }
+
+#[tokio::test]
+async fn home_only_keeps_authorized_references_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("iris.db");
+    let build = || cortex::workspace(DEMO, path.to_str().unwrap(), "hold".into(), false).unwrap();
+    let app = build();
+    let fav = json!({"kind":"knowledge","key":"Net sales","saved":true});
+    request(&app, "PUT", "/favorites", fav.clone(), 200).await;
+    request(
+        &app,
+        "PUT",
+        "/favorites",
+        json!({"kind":"knowledge","key":"Review status","saved":true}),
+        403,
+    )
+    .await;
+    request(
+        &app,
+        "PUT",
+        "/favorites",
+        json!({"kind":"chat","key":"bogus","saved":true}),
+        404,
+    )
+    .await;
+    let q = json!({"term":"Northwind","sources":["Finance summary"]});
+    let result = request(&app, "POST", "/conversations", q.clone(), 200).await;
+    let agent = request(
+        &app,
+        "POST",
+        "/agents",
+        json!({"name":"Sales","query":q}),
+        200,
+    )
+    .await;
+    for (kind, key) in [("chat", &result["chat"]), ("agent", &agent["id"])] {
+        request(
+            &app,
+            "PUT",
+            "/favorites",
+            json!({"kind":kind,"key":key,"saved":true}),
+            200,
+        )
+        .await;
+    }
+    drop(app);
+    let app = build();
+    let state = request(&app, "GET", "/desk", Value::Null, 200).await;
+    assert_eq!(state["favorites"].as_array().unwrap().len(), 3);
+    assert!(
+        state["featured"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Net sales"))
+    );
+    request(
+        &app,
+        "PUT",
+        "/store/apps",
+        json!({"id":"connector:Finance summary","installed":false}),
+        200,
+    )
+    .await;
+    let state = request(&app, "GET", "/desk", Value::Null, 200).await;
+    assert_eq!(state["favorites"], json!([]));
+    assert!(
+        !state["featured"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Net sales"))
+    );
+    request(&app, "PUT", "/favorites", fav, 403).await;
+}
+
+#[tokio::test]
+async fn feedback_is_private_and_trace_contains_operational_fields_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("observations.db");
+    let app = cortex::workspace(
+        &DEMO.replace("operator_admin = true", "operator_admin = false"),
+        path.to_str().unwrap(),
+        "hold".into(),
+        false,
+    )
+    .unwrap();
+    let result = request(
+        &app,
+        "POST",
+        "/conversations",
+        json!({"question":"Private question","term":"Northwind","sources":["Sales"]}),
+        200,
+    )
+    .await;
+    let rating = json!({"chat":result["chat"],"rating":"needs_review"});
+    request(&app, "PUT", "/feedback", rating.clone(), 200).await;
+    request(&app, "GET", "/admin/traces", Value::Null, 403).await;
+    request(
+        &app,
+        "PUT",
+        "/feedback",
+        json!({"chat":"other","rating":"helpful"}),
+        404,
+    )
+    .await;
+    request(
+        &app,
+        "PUT",
+        "/feedback",
+        json!({"chat":result["chat"],"rating":"custom text"}),
+        422,
+    )
+    .await;
+    request(
+        &app,
+        "PUT",
+        "/store/apps",
+        json!({"id":"connector:Sales","installed":false}),
+        200,
+    )
+    .await;
+    request(&app, "PUT", "/feedback", rating, 403).await;
+    drop(app);
+    let app = cortex::workspace(DEMO, path.to_str().unwrap(), "hold".into(), false).unwrap();
+    let traces = request(&app, "GET", "/admin/traces", Value::Null, 200).await;
+    assert_eq!(traces[0]["rating"], "needs_review");
+    assert_eq!(traces[0]["records"], 1);
+    assert_eq!(traces[0]["sources"], 1);
+    assert!(traces[0]["elapsed_ms"].is_number());
+    assert_eq!(traces[0]["id"], result["trace"]);
+    for private in [
+        "Northwind",
+        "Private question",
+        "Sales",
+        "standalone",
+        "renewal",
+        result["chat"].as_str().unwrap(),
+    ] {
+        assert!(!traces.to_string().contains(private))
+    }
+}
+
+#[tokio::test]
+async fn trace_window_tracks_creation_order_and_excludes_unsaved_requests() {
+    let app = pilot();
+    let q = json!({"term":"NoMatch","sources":["Sales"]});
+    request(&app, "POST", "/ask", q.clone(), 200).await;
+    assert_eq!(
+        request(&app, "GET", "/admin/traces", Value::Null, 200).await,
+        json!([])
+    );
+    let first = request(&app, "POST", "/conversations", q.clone(), 200).await;
+    for _ in 1..100 {
+        request(&app, "POST", "/conversations", q.clone(), 200).await;
+    }
+    let feedback = json!({"chat":first["chat"],"rating":"helpful"});
+    request(&app, "PUT", "/feedback", feedback.clone(), 200).await;
+    let last = request(&app, "POST", "/conversations", q, 200).await;
+    let window = request(&app, "GET", "/admin/traces", Value::Null, 200).await;
+    let rows = window.as_array().unwrap();
+    assert_eq!(rows.len(), 100);
+    assert_eq!(rows[0]["id"], last["trace"]);
+    assert_eq!(rows[0]["records"], 0);
+    assert!(!rows.iter().any(|row| row["id"] == first["trace"]));
+    request(&app, "PUT", "/feedback", feedback, 409).await;
+}

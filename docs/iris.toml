@@ -2,6 +2,7 @@
 role = "analyst"
 operator_admin = true
 scheduler = true
+featured = ["Renewal playbook", "Net sales", "Deployment health"]
 
 [model]
 provider = "off"

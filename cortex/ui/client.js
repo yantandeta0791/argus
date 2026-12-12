@@ -25,6 +25,7 @@ let projectView = "Conversations",
   recordType = "All",
   agentView = "My agents",
   adminView = "Access requests";
+let traces = [];
 let turns = [],
   source = 0,
   step = 0,
@@ -84,13 +85,18 @@ async function api(path, data, method = data ? "POST" : "GET") {
 function failure(e) {
   if (e.status === 401 || e.status === 403 || e.status === 503) {
     root.replaceChildren();
+    traces = [];
+    desk = undefined;
+    adminData = null;
+    items = [];
+    assets = [];
+    choice = null;
+    searchSeq++;
+    IrisFlows.reset("All");
     turns = [];
     modal.close();
     if (e.status === 401) {
-      desk = undefined;
-      adminData = null;
-      items = [];
-      assets = [];
+      adminView = "Access requests";
       draft = "";
       term = "";
       token = "";
@@ -146,6 +152,8 @@ async function refresh() {
   cap = permissions;
   items = catalog;
   adminData = desk.admin ? await api("/admin") : null;
+  traces =
+    desk.admin && adminView === "Traces" ? await api("/admin/traces") : [];
   const brandIcons = {
     salesforce: "cloud",
     outlook: "mail",
@@ -220,32 +228,7 @@ const chatTitle = (c) =>
 const chatLine = (c) =>
   `<button class="itemLine" data-thread="${c.id}">${stamp("chat")}<strong>${esc(chatTitle(c))}</strong><small>${date(c.updated)}</small>${arrow()}</button>`;
 function home() {
-  const recent = desk.history.slice(0, 3);
-  const suggestions = scopeList()
-    .filter((s) => s.sources.length === 1 && !s.skill)
-    .slice(0, 3);
-  return `<main class="start"><div class="center">${bloom()}<h1>How can I <span>help?</span></h1></div>${compose()}
- <div class="chips">${suggestions.map((s, i) => `<button data-use="${connector(s.name)}">${ico(["spark", "headset", "trend"][i], 17)}${esc(s.name)}</button>`).join("")}</div>
- <div class="heading"><h3>${recent.length ? "Recent conversations" : "Explore your workspace"}</h3><button class="text" data-act="history">History ${ico("arrow", 16)}</button></div>
- <div class="recent">${
-   recent.length
-     ? recent
-         .map(
-           (c, i) =>
-             `<button data-thread="${c.id}">${art(i)}<span class="recentcopy"><strong>${esc(chatTitle(c))}</strong><small>${ico("history", 14)} ${date(c.updated)}</small></span></button>`,
-         )
-         .join("")
-     : [
-         ["knowledge", "Knowledge Explorer", "Browse trusted sources"],
-         ["agents", "Agents", "Automate a review"],
-         ["store", "App store", "Find connectors and skills"],
-       ]
-         .map(
-           ([path, t, d], i) =>
-             `<button data-go="${path}">${art(i)}<span class="recentcopy"><strong>${t}</strong><small>${d}</small></span></button>`,
-         )
-         .join("")
- }</div></main>`;
+  return `<main class="start"><div class="center">${bloom()}<h1>How can I <span>help?</span></h1></div>${compose()}${IrisFlows.suggestions()}${IrisFlows.shelf()}</main>`;
 }
 const directory = [
   ["Outlook", "mail", "Search mailbox subjects."],
@@ -326,7 +309,7 @@ function response(t, k) {
  ${t.unavailable.length ? `<p>Unavailable · ${esc(t.unavailable.join(", "))}</p>` : ""}
  <p>${esc(t.summary || (t.evidence.length ? "Matching records for " + t.query.term : "No matches. Try a different search term."))}</p>
  ${t.evidence.map((f, i) => `<p><b>${esc(f.source)}.</b> ${esc(f.title)} <button class="cite ${step === k && i === source ? "selected" : ""}" data-cite="${k}-${i}" aria-label="View source ${i + 1}">${i + 1}</button></p>`).join("")}
- <div class="tools">${t.evidence.length ? `<button data-cite="${k}-0">${ico("layers", 16)} Sources</button><button data-copy="${k}">${ico("copy", 16)} Copy</button>` : ""}<button data-savechat="${t.chat}">${ico("folder", 16)} Save to project</button></div></div></section>`;
+ <div class="tools">${t.evidence.length ? `<button data-cite="${k}-0">${ico("layers", 16)} Sources</button><button data-copy="${k}">${ico("copy", 16)} Copy</button>` : ""}<button data-savechat="${t.chat}">${ico("folder", 16)} Save to project</button></div>${IrisFlows.actions(t, k)}</div></section>`;
 }
 function conversation() {
   const facts = turns[step]?.evidence || [];
@@ -398,7 +381,7 @@ function showRecord(i) {
   const a = desk.knowledge[i];
   show(
     esc(a.name),
-    `<div class="assetView"><div class="flex">${stamp(assetIcon[a.kind], 1)}${esc(a.domain)} · ${a.kind}</div><p>${esc(a.body)}</p><dl><dt>Published by</dt><dd>${esc(a.owner)}</dd><dt>Source</dt><dd>${esc(a.source)}</dd><dt>Access</dt><dd>Read only</dd></dl><div class="actions"><button class="secondary" data-use="${connector(a.source)}">Open source</button>${primary("Save to project", `data-saving="${i}"`, "folder")}</div></div>`,
+    `<div class="assetView"><div class="flex">${stamp(assetIcon[a.kind], 1)}${esc(a.domain)} · ${a.kind}</div><p>${esc(a.body)}</p><dl><dt>Published by</dt><dd>${esc(a.owner)}</dd><dt>Source</dt><dd>${esc(a.source)}</dd><dt>Access</dt><dd>Read only</dd></dl><div class="actions">${IrisFlows.star("knowledge", a.name)}<button class="secondary" data-use="${connector(a.source)}">Open source</button>${primary("Save to project", `data-saving="${i}"`, "folder")}</div></div>`,
   );
 }
 
@@ -431,16 +414,24 @@ function agents() {
  <div class="sectionHead"><h3>Schedules</h3><small>${desk.scheduler ? "Eastern time · While server is running" : "Manual runs only"}</small></div><div class="frost list">${schedules || quiet("No agents configured.")}</div>`
  }${sample()}</main>`;
 }
-function botEditor(i) {
+function botEditor(i, seed) {
   const a = desk.agents[i],
-    q = a?.query || { ...choice, term, question: draft, language };
+    q = a?.query || seed || { ...choice, term, question: draft, language };
   if (!choice) return go("store");
   const scopes = scopeList();
   show(
     a ? "Configure agent" : "New agent",
     form(
       "agent",
-      input("name", "Name", a?.name || "") +
+      (a ? IrisFlows.star("agent", a.id) : "") +
+        input(
+          "name",
+          "Name",
+          a?.name ||
+            (seed
+              ? (seed.term + " · " + (seed.skill || "Review")).slice(0, 60)
+              : ""),
+        ) +
         input("term", "Search term", q.term, 80) +
         `<input type="hidden" name="id" value="${a?.id || ""}"><label for="review">Review</label><select name="review" id="review">${scopes.map((s, j) => `<option value="${j}" ${same(s, q) ? "selected" : ""}>${s.skill ? "Skill · " : ""}${esc(s.name)}</option>`).join("")}</select>` +
         input(
@@ -471,40 +462,43 @@ function administration() {
     ["shield", "Pending requests", requests.length, "Read access only"],
   ];
   const body =
-    adminView === "Access requests"
-      ? requests
-          .map(
-            (r, i) =>
-              `<div class="itemLine review">${stamp("lock", i)}<strong>${esc(r.source)}<small>${esc(r.principal)}</small></strong><button class="scope" data-review="${i}">Review ${arrow()}</button></div>`,
-          )
-          .join("")
-      : adminView === "Approved access"
-        ? grants
+    adminView === "Traces"
+      ? IrisFlows.traceList(traces)
+      : adminView === "Access requests"
+        ? requests
             .map(
               (r, i) =>
-                `<div class="itemLine review">${stamp("shield", i)}<strong>${esc(r.source)}<small>${esc(r.principal)}</small></strong><button class="scope" data-grant="${i}">Revoke</button></div>`,
+                `<div class="itemLine review">${stamp("lock", i)}<strong>${esc(r.source)}<small>${esc(r.principal)}</small></strong><button class="scope" data-review="${i}">Review ${arrow()}</button></div>`,
             )
-            .join("") || quiet("No active approvals.")
-        : adminView === "Domains & models"
-          ? domains
+            .join("")
+        : adminView === "Approved access"
+          ? grants
               .map(
-                (t, i) =>
-                  `<button class="itemLine model" data-policy="${i}">${stamp("db", i)}<strong>${esc(t.name)}<small>${t.count} sources</small></strong><span>${models[t.provider]}</span>${arrow()}</button>`,
+                (r, i) =>
+                  `<div class="itemLine review">${stamp("shield", i)}<strong>${esc(r.source)}<small>${esc(r.principal)}</small></strong><button class="scope" data-grant="${i}">Revoke</button></div>`,
               )
-              .join("")
-          : activity
-              .map(
-                (r) =>
-                  `<div class="itemLine">${stamp("history", 1)}<strong>${esc(r.event)}<small>${esc(r.actor)}</small></strong><small>${date(r.updated)}</small></div>`,
-              )
-              .join("");
+              .join("") || quiet("No active approvals.")
+          : adminView === "Domains & models"
+            ? domains
+                .map(
+                  (t, i) =>
+                    `<button class="itemLine model" data-policy="${i}">${stamp("db", i)}<strong>${esc(t.name)}<small>${t.count} sources</small></strong><span>${models[t.provider]}</span>${arrow()}</button>`,
+                )
+                .join("")
+            : activity
+                .map(
+                  (r) =>
+                    `<div class="itemLine">${stamp("history", 1)}<strong>${esc(r.event)}<small>${esc(r.actor)}</small></strong><small>${date(r.updated)}</small></div>`,
+                )
+                .join("");
   return `<main class="extra admin">${titlebar("Administration", "Manage read access and model preferences by domain.", `<button class="previewPill" data-act="retry">${ico("shield", 16)} Refresh</button>`)}
  <div class="metricGrid">${metrics.map(([k, t, n, d], i) => `<button class="frost metric" data-adminview="${i === 2 ? "Access requests" : "Domains & models"}"><div class="flex">${stamp(k, i)}${t}</div><b>${n}</b><small>${d}</small></button>`).join("")}</div>
- ${segment(["Access requests", "Approved access", "Domains & models", "Activity"], adminView, "adminview")}<div class="frost list runs">${body || quiet(adminView === "Activity" ? "No decisions yet." : "No pending requests.")}</div>${sample()}</main>`;
+ ${segment(["Access requests", "Approved access", "Domains & models", "Activity", "Traces"], adminView, "adminview")}<div class="frost list runs">${body || quiet(adminView === "Activity" ? "No decisions yet." : "No pending requests.")}</div>${sample()}</main>`;
 }
 function draw() {
   const views = {
     home,
+    discover: IrisFlows.discover,
     projects,
     project,
     knowledge,
@@ -618,6 +612,56 @@ async function attach(p, file, chat) {
   await changed("/projects", payload, "Saved to " + p.name);
 }
 async function click(d) {
+  if (d.discover) {
+    await refresh();
+    IrisFlows.reset(d.discover);
+    go("discover");
+    return $("#discoveryQuery").focus();
+  }
+  if (d.shelf) {
+    IrisFlows.selectShelf(d.shelf);
+    return draw();
+  }
+  if (d.category) {
+    IrisFlows.select(d.category);
+    return draw();
+  }
+  if (d.team) {
+    IrisFlows.reset("All", d.team);
+    return draw();
+  }
+  if (d.workflow) return IrisFlows.workflow(+d.workflow);
+  if (d.prepare) {
+    const a = items[d.prepare];
+    if (!a.installed)
+      await api("/store/apps", { id: a.id, installed: true }, "PUT");
+    await refresh();
+    const i = items.findIndex((item) => item.id === a.id && usable(item));
+    if (i < 0) return go("store");
+    return click({ use: String(i) });
+  }
+  if (d.favorite) {
+    const saved = d.saved === "true";
+    return changed(
+      "/favorites",
+      { kind: d.favorite, key: d.key, saved },
+      saved ? "Pinned to workspace" : "Unpinned",
+      "PUT",
+    );
+  }
+  if (d.automate) return botEditor(-1, turns[d.automate].query);
+  if (d.brief) return IrisFlows.brief(turns[d.brief]);
+  if (d.act === "copyBrief") {
+    await navigator.clipboard.writeText($("#draftBrief").value);
+    return flash("Draft copied");
+  }
+  if (d.rating) {
+    const t = turns[d.turn];
+    await api("/feedback", { chat: t.chat, rating: d.rating }, "PUT");
+    t.rating = d.rating;
+    draw();
+    return flash("Feedback recorded");
+  }
   if (d.page) {
     query = "";
     filter = "All";
@@ -690,7 +734,7 @@ async function click(d) {
     const c = desk.history.find((x) => x.id === d.thread);
     return show(
       esc(chatTitle(c)),
-      `<p>${esc(c.query.skill || c.query.question)}</p><p>${date(c.updated)} · Run again to retrieve current evidence.</p><div class="actions"><button class="secondary" data-savechat="${c.id}">Save to project</button>${primary("Run again", `data-rerun="${c.id}"`, "run")}</div>`,
+      `<p>${esc(c.query.skill || c.query.question)}</p><p>${date(c.updated)} · Run again to retrieve current evidence.</p><div class="actions">${IrisFlows.star("chat", c.id)}<button class="secondary" data-savechat="${c.id}">Save to project</button>${primary("Run again", `data-rerun="${c.id}"`, "run")}</div>`,
     );
   }
   if (d.rerun) {
@@ -798,8 +842,10 @@ async function click(d) {
     return draw();
   }
   if (d.agentview) agentView = d.agentview;
-  else if (d.adminview) adminView = d.adminview;
-  else if (d.projectview) projectView = d.projectview;
+  else if (d.adminview) {
+    if (d.adminview === "Traces") traces = await api("/admin/traces");
+    adminView = d.adminview;
+  } else if (d.projectview) projectView = d.projectview;
   else if (d.domain) domain = d.domain;
   else
     switch (d.act) {
@@ -947,7 +993,7 @@ async function submit(f) {
       const { id, name, term, question, language, cadence, review } = data;
       const { sources, skill } = scopeList()[review];
       agentView = "My agents";
-      return changed(
+      await changed(
         "/agents",
         {
           id: id || null,
@@ -958,6 +1004,7 @@ async function submit(f) {
         },
         "Agent saved",
       );
+      return go("agents");
     }
   }
 }
@@ -992,6 +1039,7 @@ document.addEventListener("submit", (e) => {
 });
 document.addEventListener("input", (e) => {
   const t = e.target;
+  if (t.id === "discoveryQuery") return IrisFlows.filter(t.id, t.value);
   if (t.id === "term") term = t.value;
   if (t.matches("#ask textarea")) draft = t.value;
   if (t.type === "search") {
@@ -1013,12 +1061,23 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("change", (e) => {
+  if (["discoverySource", "discoveryOwner"].includes(e.target.id))
+    return IrisFlows.filter(e.target.id, e.target.value);
   if (e.target.id === "assetType") {
     recordType = e.target.value;
     $("#assetList").innerHTML = assetList();
   }
 });
 document.addEventListener("keydown", (e) => {
+  if (modal.open || !desk || e.isComposing) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    return run(() => click({ discover: "All" }));
+  }
+  if (e.key === "Enter" && e.target.id === "discoveryQuery") {
+    e.preventDefault();
+    return $(".found .itemLine")?.click();
+  }
   if (
     e.key === "/" &&
     !modal.open &&
@@ -1038,7 +1097,16 @@ document.addEventListener("keydown", (e) => {
   }
 });
 window.addEventListener("popstate", () => {
-  if (desk) route();
+  if (!desk) return;
+  if (location.hash === "#discover")
+    return run(async () => {
+      await refresh();
+      route();
+    });
+  route();
+});
+modal.addEventListener("close", () => {
+  if (!modal.open) modal.replaceChildren();
 });
 modal.addEventListener("cancel", (e) => {
   if (modal.querySelector("[data-form=login]")) e.preventDefault();

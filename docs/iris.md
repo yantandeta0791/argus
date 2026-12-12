@@ -20,6 +20,16 @@ Open [Iris](http://127.0.0.1:8788/iris?theme=violet#home). Use the header palett
 5. **Agents** — Create a Northwind review, run it and inspect Run history. Partial runs list unavailable sources in the response. An unavailable upstream produces a failed run. The local scheduler checks every 30 seconds during the 9 AM hour in Toronto. It claims one attempt per agent per eligible date before execution. Keep the process running. No catch-up, retry queue or delivery guarantees. Pause recurring work with the schedule switch.
 6. **Administration** — Request Contract summaries in the store. Review it via the shield icon, approve, then explicitly install it. Verify the Legal guide appears. Revoke under Approved access and verify the guide disappears on refresh. Check Activity. Local synthetic testing permits one operator to play both roles. Shared Entra mode rejects self-approval. Approval never provisions a vendor credential.
 
+## Discover and reuse a review
+
+1. Open [Discover](http://127.0.0.1:8788/iris?theme=violet#discover) via the magnifying glass or Cmd/Ctrl+K. Choose Finance summary and search for **invoice**. Open Net sales and pin it. Reload Workspace and check Pinned. Featured shows the authorized subset of the operator's top-level TOML `featured` list.
+2. Choose **All workflows**, filter to Finance and open Revenue review. Check Sales and Finance summary in the preview. Choose Install & prepare or Prepare review. Confirm Northwind and submit. Expect the renewal milestone and CAD 42,000 after returns in the sample.
+3. Open **Draft brief** and check both citations. Edits stay in the browser until you close the draft. Copying puts the contents on your system clipboard. Select **Create agent** to review the term, skill, language and schedule. Saving a manual agent does not run it.
+4. Choose **Needs review** on an answer and match its trace prefix in Administration → Traces. The last 100 saved reviews across this instance carry counts, timing, mode, run type and optional feedback. Expired traces cannot be rated. This limit does not delete chat history or establish an audit retention policy.
+5. To test withdrawal, remove Finance summary in My apps. Refresh Discover. Verify the pinned metric, workflow, dependent chats and agents disappear. Reinstall the connector to restore eligible entries.
+
+Discover searches published metadata, knowledge text and your own work in the current authorized snapshot. Teams groups visible owners. A locked connector can advertise an access request. Search shows up to 100 matches. Open Discover again or use Refresh access to recheck permissions. Only submitting a review retrieves matching upstream records. See [ADR 13](adr/0013-iris-discovery.md).
+
 ## Connect a nonproduction environment
 
 - Start from the [connection and identity guide](workspace.md). Use a new database per environment. Register two test identities in one Entra tenant with distinct object IDs and per-user credential references. Set `admin = true` only on the reviewer mapping. Omit `operator_admin` and `scheduler`. Start with `--shared` only behind approved private HTTPS ingress. Sign in with a short-lived delegated Cortex API token. Automated sign-in and credential refresh remain rollout work.
@@ -27,6 +37,14 @@ Open [Iris](http://127.0.0.1:8788/iris?theme=violet#home). Use the header palett
 - For a local OpenAI-compatible model, copy the configuration outside Git, set `model.provider` to `local` and configure the locally served model name and port. For Azure use `azure` and the approved deployment settings in the guide. Permit that provider in each source's `inference` list. Restart, run the review, disable the provider for one selected domain in Domains & models, then rerun. The second review should return evidence only. The operator selects one backend per deployment. Administrators can restrict it further.
 - Test [infrastructure](../infra/README.md) separately. Shared scheduling is disabled. The container defaults to transient memory, including model restrictions and approvals. Set the safe baseline in source configuration. Never depend on a runtime restriction surviving restart. Use shared durable policy storage, retention controls, centralized audit, delegated identity renewal and operational monitoring before a wider rollout.
 - The private SQLite file can contain identifiers, questions, project notes, request reasons, policy settings and run metadata. Keep sensitive data out of pilot prompts. Protect the directory and backups. An installation is a preference. Use access revocation or remove a source from configuration to withdraw it. Previously displayed content cannot be recalled from a browser. A `runs/cortex.withdrawn` file blocks workspace data operations on that instance.
+
+## Building the discovery UI
+
+The Rust binary embeds the checked-in JavaScript. After changing `cortex/ui/flows.ts`, regenerate the script from the repository root, then rebuild Rust. CI checks the generated file.
+
+```bash
+npx --yes --package=typescript@5.6.3 tsc --strict --target ES2022 --module none --lib ES2022,DOM --outFile cortex/ui/flows.js cortex/ui/flows.ts
+```
 
 ## Reproduce tests
 

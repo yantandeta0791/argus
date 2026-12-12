@@ -14,6 +14,7 @@ pub fn routes() -> Router<App> {
         .route("/knowledge", get(knowledge))
         .route("/store/apps", get(store).put(install))
         .route("/pins", put(pin))
+        .route("/favorites", put(favorite))
 }
 
 #[derive(Deserialize)]
@@ -250,6 +251,51 @@ async fn project(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Favorite {
+    kind: String,
+    key: String,
+    saved: bool,
+}
+
+async fn favorite(
+    State(app): State<App>,
+    Extension(u): Extension<User>,
+    Json(data): Json<Favorite>,
+) -> Reply {
+    app.db(move |db, c| {
+        let a = db.catalog(c, &u)?;
+        let permitted = match data.kind.as_str() {
+            "knowledge" => c
+                .knowledge
+                .get(&data.key)
+                .is_some_and(|r| enabled(&a, &r.source)),
+            "agent" | "chat" => visible(&db.one(&u.principal, &data.kind, &data.key)?, c, &u, &a),
+            _ => return Err(INVALID),
+        };
+        if !permitted {
+            return Err(DENIED);
+        }
+        let id = format!("{}:{}", data.kind, data.key);
+        if data.saved {
+            db.save(
+                &u.principal,
+                "favorite",
+                Some(&id),
+                json!({"kind":data.kind,"key":data.key}),
+            )?;
+        } else {
+            db.0.execute(
+                "DELETE FROM desk WHERE principal=? AND kind='favorite' AND id=?",
+                [&u.principal, &id],
+            )?;
+        }
+        Ok(Json(json!({"saved":data.saved})))
+    })
+    .await
+}
+
 async fn desk(State(app): State<App>, Extension(u): Extension<User>) -> Reply {
     app.db(move |db, c| {
         let a = db.catalog(c, &u)?;
@@ -268,6 +314,25 @@ async fn desk(State(app): State<App>, Extension(u): Extension<User>) -> Reply {
         let history = allowed("chat")?;
         let agents = allowed("agent")?;
         let chats: HashSet<_> = history.iter().filter_map(|r| r["id"].as_str()).collect();
+        let featured: Vec<_> = c
+            .featured
+            .iter()
+            .filter(|name| files.contains(name.as_str()))
+            .collect();
+        let favorites: Vec<_> = rows("favorite")?
+            .into_iter()
+            .filter(|v| {
+                let Some(key) = v["key"].as_str() else {
+                    return false;
+                };
+                match v["kind"].as_str() {
+                    Some("knowledge") => files.contains(key),
+                    Some("chat") => chats.contains(key),
+                    Some("agent") => agents.iter().any(|a| a["id"] == key),
+                    _ => false,
+                }
+            })
+            .collect();
         let mut projects = rows("project")?;
         for p in &mut projects {
             for (field, ids) in [("files", &files), ("chats", &chats)] {
@@ -295,6 +360,8 @@ async fn desk(State(app): State<App>, Extension(u): Extension<User>) -> Reply {
             })
             .collect();
         Ok(Json(json!({
+            "favorites": favorites,
+            "featured": featured,
             "history": history,
             "projects": projects,
             "knowledge": knowledge,
