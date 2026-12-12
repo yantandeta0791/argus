@@ -55,12 +55,18 @@ def compare(rows):
 
 
 def create_app(
+    resource=None,
+    deployment=None,
     warehouse=None,
     profile=None,
     role="director",
     source=local,
     withdraw=Path("runs/cortex.withdrawn"),
 ):
+    if bool(resource) != bool(deployment) or (
+        resource and not re.fullmatch("[a-zA-Z0-9-]+", resource)
+    ):
+        raise ValueError("Provide an Azure resource name and deployment together")
     if bool(warehouse) != bool(profile):
         raise ValueError("Provide profile and warehouse together")
     grants = PermissionEnforcer(
@@ -108,7 +114,11 @@ def create_app(
     @app.post("/review")
     def review(body: Question):
         q = body.question.casefold()
-        if any(
+        if resource:
+            tool = cloud.classify(resource, deployment, body.question)
+            if tool == "unknown":
+                raise HTTPException(400, "Choose trade review or stockouts")
+        elif any(
             term in q
             for term in (
                 "promotion",

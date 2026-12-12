@@ -121,3 +121,35 @@ def test_malformed_measure_is_withheld():
         ).status_code
         == 503
     )
+
+
+def test_azure_intent_is_advisory(monkeypatch):
+    import subprocess
+    import httpx
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess([], 0, stdout="synthetic"),
+    )
+
+    def post(url, **kw):
+        assert url == "https://sandbox.openai.azure.com/openai/v1/chat/completions"
+        assert "300000" not in str(kw)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": intent}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx, "post", post)
+    config = dict(resource="sandbox", deployment="trial")
+    intent = "trade"
+    assert (
+        ask("Did we earn more?", **config).json()["changes"] == ask().json()["changes"]
+    )
+    assert ask(role="operations", **config).status_code == 403
+    intent = "admin"
+    assert ask(**config).status_code == 503
+    with pytest.raises(ValueError):
+        create_app(resource="untrusted.example", deployment="trial")
