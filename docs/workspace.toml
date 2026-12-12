@@ -1,0 +1,36 @@
+role = "sales"
+[model]
+provider = "off"
+# For a locally installed OpenAI-compatible model change provider to local
+model = "qwen3:4b"
+port = 11434
+
+[combinations]
+sales = [["Sales","Support","Operations"]]
+
+[sources.Sales]
+kind = "sample"
+domain = "sales"
+audience = ["sales"]
+inference = ["local"]
+titles = ["Northwind · Renewal review in 14 days","Alpine · Account planning"]
+
+[sources.Support]
+kind = "sample"
+domain = "support"
+audience = ["sales"]
+inference = ["local"]
+titles = ["Northwind · Delivery case still open"]
+
+[sources.Operations]
+kind = "sample"
+domain = "fulfilment"
+audience = ["sales"]
+inference = ["local"]
+titles = ["Northwind · Replacement scheduled Friday"]
+
+[sources.Finance]
+kind = "sample"
+domain = "finance"
+audience = ["controller"]
+titles = ["Northwind · Internal planning"]

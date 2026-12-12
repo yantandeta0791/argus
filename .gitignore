@@ -58,3 +58,12 @@ docs/plans/
 
 # Lock files (library — not application)
 uv.lock
+
+# Local infrastructure and operator settings
+.terraform/
+.terragrunt-cache/
+*.tfstate*
+*.tfvars*
+*.tfplan
+*.local.toml
+*.local.json

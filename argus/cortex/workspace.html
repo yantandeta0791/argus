@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cortex · Research</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f7;color:#122d3d;font:16px/1.5 system-ui}main,header div{max-width:1040px;margin:auto;padding:24px}header{background:#122d3d;color:white;border-top:5px solid #d83a48}header div{display:flex;align-items:center;justify-content:space-between}h1{margin:0;font-size:27px}h2{font-size:36px;letter-spacing:-1.4px;margin-bottom:8px}p{margin-top:6px}form,article{border:1px solid #d0dbdf;background:white;border-radius:12px;padding:24px;margin:18px 0}input,select,button{background:white;border:1px solid #bccad2;border-radius:6px;color:inherit;padding:12px;font:inherit}form>input{width:100%;margin:5px 0 16px}button{cursor:pointer;background:#06695e;color:white;padding-inline:28px}button:disabled{opacity:.6}label{font-weight:600;font-size:14px}#sources{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 20px}#sources label{background:#e6f1f0;padding:9px;border-radius:6px}input[type=checkbox]{accent-color:#06695e}small{color:#446578}article{border-left:4px solid #11766b;overflow-wrap:anywhere}#status{color:#8f2932}summary{cursor:pointer}
+</style><header><div><h1>Cortex</h1><span id="mode">READ ONLY</span></div></header>
+<main><h2>Review an account</h2><p>Search approved sources. Check each title before relying on an AI summary.</p>
+<details id="auth" hidden><summary>Connect with a delegated test session</summary><input type="password" autocomplete="off" id="token" placeholder="Temporary API access token"><button id="connect">Connect</button></details>
+<form><label for="term">Account or topic</label><input id="term" maxlength="80" required value="Northwind">
+<label for="question">Optional synthesis instructions</label><input id="question" maxlength="400" value="What needs attention before renewal?">
+<label>Sources</label><div id="sources"></div>
+<select id="language" aria-label="Summary language"><option value="en">English</option><option value="fr">Français</option></select>
+<button disabled id="go">Review evidence</button></form>
+<p id="status" role="status"></p><div id="output"></div></main>
+<script>
+const $=id=>document.getElementById(id);
+let token='';
+async function api(path,body){
+ const headers={'Content-Type':'application/json'};
+ if(token)headers.Authorization='Bearer '+token;
+ const r=await fetch(path,{headers,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,redirect:'error',cache:'no-store'});
+ if(!r.ok){if(r.status===401)$('auth').hidden=false;throw Error(({401:'Connect with an authorized test session.',403:'This selection is not permitted.',422:'Use a short name with letters, digits, spaces or hyphens.'})[r.status]||'Source unavailable. Try later.')}
+ return r.json()
+}
+async function load(){
+ $('sources').replaceChildren();$('output').replaceChildren();$('go').disabled=true;
+ try{const meta=await api('/capabilities');$('mode').textContent=meta.mode+' · '+meta.provider;
+ for(const item of meta.sources){const el=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.value=item;check.checked=meta.mode==='SYNTHETIC'||!$('sources').children.length;el.append(check,' '+item);$('sources').append(el)}
+ $('status').textContent=meta.sources.length?'':'No available sources';$('go').disabled=!meta.sources.length
+ }catch(e){$('status').textContent=e.message}
+}
+$('connect').onclick=()=>{token=$('token').value;$('token').value='';load()};
+document.querySelector('form').onsubmit=async e=>{
+ e.preventDefault();$('go').disabled=true;$('output').replaceChildren();$('status').textContent='Checking sources…';
+ const start=performance.now();
+ try{const r=await api('/ask',{term:$('term').value,question:$('question').value,language:$('language').value,sources:[...document.querySelectorAll(':checked')].filter(x=>x.type==='checkbox').map(x=>x.value)});
+ $('status').textContent=r.evidence.length+' records · '+Math.round(performance.now()-start)+' ms'+(r.unavailable.length?' · Partial results. Unavailable '+r.unavailable.join(', '):'');
+ function card(title,text){const a=document.createElement('article'),h=document.createElement('small'),p=document.createElement('p');h.textContent=title;p.textContent=text;a.append(h,p);$('output').append(a)}
+ if(r.summary)card('AI draft · verify references',r.summary);
+ else if(r.provider!=='off')card('Evidence only','No authorized, valid summary was returned.');
+ r.evidence.forEach((x,i)=>card('['+(i+1)+'] '+x.source+' · '+x.id,x.title))
+ }catch(e){$('status').textContent=e.message}finally{$('go').disabled=false}
+};load()
+</script></html>

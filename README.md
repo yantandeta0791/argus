@@ -573,3 +573,5 @@ Apache-2.0. See [LICENSE](LICENSE).
 ## Cortex trade review
 
 [Run the isolated synthetic pilot](docs/cortex.md) with optional Azure Databricks SQL and Azure OpenAI checks.
+
+[Run the plugin workspace](docs/workspace.md) · [Azure pilot infrastructure](infra/README.md)
