@@ -86,3 +86,38 @@ def test_browser_and_bilingual_review():
     assert "semaines" in result["answer"]
     assert ask("Quel est le cours de demain ?").status_code == 400
     assert ask("ruptures de stock", role="operations").status_code == 200
+
+
+def test_warehouse_uses_fixed_sql_and_rejects_partial(monkeypatch):
+    import subprocess
+    import json
+
+    def cli(args, **kwargs):
+        request = json.loads(args[args.index("--json") + 1])
+        assert "PRIVATE" not in request["statement"]
+        assert request["on_wait_timeout"] == "CANCEL"
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps(payload))
+
+    payload = {
+        "status": {"state": "SUCCEEDED"},
+        "manifest": {"total_row_count": 2, "total_chunk_count": 1},
+        "result": {"data_array": [list(map(str, row)) for row in local()]},
+    }
+    monkeypatch.setattr(subprocess, "run", cli)
+    config = {"warehouse": "abc123", "profile": "demo"}
+    response = ask("promotion PRIVATE", **config)
+    assert response.json()["origin"] == "Azure Databricks"
+    assert response.json()["changes"] == ask().json()["changes"]
+    payload["manifest"]["truncated"] = True
+    assert ask(**config).status_code == 503
+    payload.clear()
+    assert ask(**config).status_code == 503
+
+
+def test_malformed_measure_is_withheld():
+    assert (
+        ask(
+            source=lambda: [("2026-W40", "NaN", 1, 3, "closed"), local()[1]]
+        ).status_code
+        == 503
+    )

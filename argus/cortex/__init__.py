@@ -2,6 +2,8 @@
 
 from decimal import Decimal
 import sqlite3
+import re
+from . import cloud
 from pathlib import Path
 from typing import Literal
 from fastapi.responses import FileResponse
@@ -52,7 +54,15 @@ def compare(rows):
     )
 
 
-def create_app(role="director", source=local, withdraw=Path("runs/cortex.withdrawn")):
+def create_app(
+    warehouse=None,
+    profile=None,
+    role="director",
+    source=local,
+    withdraw=Path("runs/cortex.withdrawn"),
+):
+    if bool(warehouse) != bool(profile):
+        raise ValueError("Provide profile and warehouse together")
     grants = PermissionEnforcer(
         {
             "rules": [
@@ -119,17 +129,23 @@ def create_app(role="director", source=local, withdraw=Path("runs/cortex.withdra
             grants.enforce(role, tool)
         except PermissionDeniedError:
             raise HTTPException(403, "Access denied") from None
-        rows = source()
+        rows = cloud.query(profile, warehouse, SQL) if warehouse else source()
         if len(rows) != 2 or any(
             len(row) != 5 or row[0] != week or row[4] != "closed"
             for row, week in zip(rows, ("2026-W40", "2026-W41"))
         ):
             raise HTTPException(503, "Invalid release")
+        for row in rows:
+            if (
+                any(not re.fullmatch(r"-?[0-9]{1,12}", str(v)) for v in row[1:4])
+                or not 0 <= int(row[3]) <= 100
+            ):
+                raise HTTPException(503, "Invalid measure")
         result = compare(rows)
         if tool == "stock":
             result["changes"] = {"stockout_pp": result["changes"]["stockout_pp"]}
             result["owner"] = "Supply Chain"
-        result["origin"] = "SQLite"
+        result["origin"] = "Azure Databricks" if warehouse else "SQLite"
         if body.language == "fr":
             result["answer"] = (
                 "Comparaison de deux semaines clôturées. Ces écarts ne prouvent pas de lien causal."
