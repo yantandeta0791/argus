@@ -8,7 +8,7 @@
 <main><h1 id="title"></h1><p id="intro"></p>
 <form><label for="q" id="label"></label><div class="row"><input required id="q" maxlength="350" autocomplete="off"><button type="submit" id="go"></button></div>
 <div class="row"><button type="button" id="trade"></button><button type="button" id="stock"></button></div></form>
-<div id="state" role="status"></div><article hidden><b id="scope"></b><div id="tiles"></div><p id="note"></p><footer></footer></article></main>
+<div id="state" role="status"></div><article hidden><b id="scope"></b><div id="tiles"></div><div id="basis"></div><p id="note"></p><footer></footer></article></main>
 <script>
 const el=id=>document.getElementById(id), box=document.querySelector('article');
 const txt=(en,fr)=>el('lang').value==='FR'?fr:en;
@@ -37,6 +37,17 @@ document.querySelector('form').onsubmit=async e=>{
  const s=document.createElement('section'),b=document.createElement('strong'),[a,f,u]=names[k];
  s.textContent=txt(a,f);b.textContent=v===null?'—':new Intl.NumberFormat(txt('en-CA','fr-CA'),{signDisplay:'exceptZero',maximumFractionDigits:2}).format(v)+u;
  s.append(b);el('tiles').append(s)}
+ el('basis').replaceChildren();
+ if(x.basis){
+   for(const [i,row] of x.basis.entries()){
+     const line=document.createElement('div');
+     line.textContent=x.weeks[i]+' · '+txt('Sales','Ventes')+' '+row.sales_cad.toLocaleString()+' CAD · '+txt('Profit','Bénéfice')+' '+row.profit_cad.toLocaleString()+' CAD · '+txt('Stockouts','Ruptures')+' '+row.stockout_pct+'%';
+     el('basis').append(line);
+   }
+   const formula=document.createElement('p');
+   formula.textContent=txt('Sales effect = change in sales × prior margin. Rate effect = profit change − sales effect.','Effet des ventes = variation des ventes × marge initiale. Effet du taux = variation du bénéfice − effet des ventes.');
+   el('basis').append(formula);
+ }
  el('note').textContent=x.answer;document.querySelector('footer').textContent=[x.owner,x.release,x.origin,r.headers.get('x-decision-id')].join(' · ');
  el('state').textContent='';box.hidden=false
  }catch(err){el('state').textContent=err.message}

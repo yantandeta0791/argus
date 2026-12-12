@@ -181,3 +181,12 @@ def test_review_explains_outcome_and_is_bounded():
     assert "fell" in ask().json()["answer"]
     assert ask("Which sales were in Alaska?").status_code == 400
     assert ask("Give me raw customer sales").status_code == 400
+
+
+def test_director_can_verify_the_bridge():
+    data = ask().json()
+    assert data["basis"] == [
+        {"sales_cad": 1000000, "profit_cad": 300000, "stockout_pct": 3},
+        {"sales_cad": 1100000, "profit_cad": 286000, "stockout_pct": 7},
+    ]
+    assert "basis" not in ask("stockouts", role="operations").json()
