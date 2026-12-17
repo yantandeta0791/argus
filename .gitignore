@@ -54,7 +54,11 @@ runs/
 # AI workflow planning (internal — not for public consumption)
 .planning/
 .claude/
+.archify/
 docs/plans/
 
 # Lock files (library — not application)
 uv.lock
+/argus
+*.jsonl.head
+*.jsonl.broken-*

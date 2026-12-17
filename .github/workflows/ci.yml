@@ -1,46 +1,36 @@
-name: CI
-
-on:
-  push:
-    branches: [master]
-  pull_request:
-    branches: [master]
-
+name: Go
+on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
-  test:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: go build ./cmd/argus
+      - run: ./argus demo
+      - run: ./argus verify --config argus.yaml --require rest,mcp
+  fastmcp:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.12", "3.13"]
+        version: ['2.14.7', '3.4.16', '4.2.10']
     steps:
       - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v6
-
-      - name: Install Python ${{ matrix.python-version }}
-        run: uv python install ${{ matrix.python-version }}
-
-      - name: Install dependencies
-        run: uv venv --python ${{ matrix.python-version }} && uv pip install ".[dev,langchain,crewai,autogen,mcp,rest]"
-
-      - name: Run tests
-        run: uv run pytest tests/ --tb=short
-
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v6
-
-      - name: Install Python
-        run: uv python install 3.12
-
-      - name: Install dependencies
-        run: uv venv --python 3.12 && uv pip install ".[dev]"
-
-      - name: Check formatting
-        run: uv run ruff format --check .
-
-      - name: Check linting
-        run: uv run ruff check .
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check external FastMCP server
+        run: |
+          export FASTMCP_ENV="$RUNNER_TEMP/fastmcp"
+          python -m venv "$FASTMCP_ENV"
+          "$FASTMCP_ENV/bin/pip" install 'fastmcp==${{ matrix.version }}'
+          go test -count=1 -run '^TestFastMCP$' ./cmd/argus

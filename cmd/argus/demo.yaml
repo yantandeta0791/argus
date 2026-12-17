@@ -1,0 +1,37 @@
+policy:
+  mode: enforce
+agents:
+  research-agent: reader
+max_delegation_depth: 3
+rbac:
+  rules:
+    - {role: reader, tool: delete, effect: deny}
+    - {role: reader, tool: "*", effect: allow}
+tools:
+  read: {egress: none}
+  send_email: {requires_provenance: user_originated, egress: none}
+  fetch: {egress_args: [url]}
+  delete: {egress: none}
+  publish: {egress: none, require_approval: true}
+  resources/read: {egress: none}
+  prompts/get: {egress: none}
+egress:
+  enforce: true
+  allowlist: [example.org]
+hitl:
+  webhook_url: http://127.0.0.1:9090/approve
+  secret_env: ARGUS_APPROVAL_SECRET
+  timeout_seconds: 30
+  workers: 4
+rest:
+  bind: 127.0.0.1:8080
+limits:
+  burst: {mode: enforce, window_seconds: 60, max_calls: 100, max_distinct_tools: 12}
+models:
+  default: example
+  pricing:
+    example: {input_per_1m: 1, output_per_1m: 2}
+spend:
+  per_task_usd: 1
+  per_session_usd: 5
+  per_day_usd: 10
