@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### v0.9 Go rewrite
+
+- Replaced Python adapters and LLMRouter with a Go SDK, REST v1, MCP proxy and explicit spend charges. See [migration](docs/MIGRATION_V09.md).
+- Added durable v2 audit checkpoints, crash recovery, offline verification and scoped replay.
+- Restricted MCP methods, added JSON and SSE response filtering and hardened browser-facing endpoints.
+
 ## [0.2.0] - 2026-03-08
 
 ### Added

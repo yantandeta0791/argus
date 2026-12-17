@@ -1,9 +1,14 @@
 services:
   argus:
     build: .
+    network_mode: host
+    read_only: true
+    tmpfs:
+      - /tmp
     environment:
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - NO_COLOR=1
+      - ARGUS_APPROVAL_SECRET
     volumes:
-      - ./runs:/home/argus/runs
-    command: demo
+      - ./argus.yaml:/argus.yaml:ro
+      - audit:/state
+volumes:
+  audit:

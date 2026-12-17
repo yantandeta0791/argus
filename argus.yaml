@@ -1,46 +1,37 @@
-# argus.yaml — Argus LLM and cost router configuration
-# API keys come from environment variables — never store them here.
-# ANTHROPIC_API_KEY must be set for Anthropic models.
-# Swap any model string to an openai/ or azure/ prefixed string for provider change (LLM-03).
-
+policy:
+  mode: enforce
+agents:
+  research-agent: reader
+max_delegation_depth: 3
+rbac:
+  rules:
+    - {role: reader, tool: delete, effect: deny}
+    - {role: reader, tool: "*", effect: allow}
+tools:
+  read: {egress: none}
+  send_email: {requires_provenance: user_originated, egress: none}
+  fetch: {egress_args: [url]}
+  delete: {egress: none}
+  publish: {egress: none, require_approval: true}
+  resources/read: {egress: none}
+  prompts/get: {egress: none}
+egress:
+  enforce: true
+  allowlist: [example.org]
+hitl:
+  webhook_url: http://127.0.0.1:9090/approve
+  secret_env: ARGUS_APPROVAL_SECRET
+  timeout_seconds: 30
+  workers: 4
+rest:
+  bind: 127.0.0.1:8080
+limits:
+  burst: {mode: enforce, window_seconds: 60, max_calls: 100, max_distinct_tools: 12}
 models:
-  # Default model used when no state or task override is declared
-  default: "anthropic/claude-sonnet-4-6"
-
-  # Per-state model selection (COST-01)
-  # PLAN and REFLECT use Opus for architectural reasoning.
-  # EXECUTE and VERIFY use Sonnet for efficient implementation and checking.
-  # COMMIT: null means no LLM call — the commit state is deterministic code only.
-  states:
-    PLAN: "anthropic/claude-opus-4-6"
-    EXECUTE: "anthropic/claude-sonnet-4-6"
-    VERIFY: "anthropic/claude-sonnet-4-6"
-    REFLECT: "anthropic/claude-opus-4-6"
-    COMMIT: null
-
-  # Per-task model overrides (COST-02)
-  # Task IDs from RunContext.task_id that need a different model than the state default.
-  # Example: tasks: { summarize: "anthropic/claude-haiku-3-5" }
-  tasks: {}
-
+  default: example
+  pricing:
+    example: {input_per_1m: 1, output_per_1m: 2}
 spend:
-  # Hard spend caps — Argus fires ABORT when any cap is exceeded (COST-03).
-  # Set to a float value (USD) to enable. null = no cap for that dimension.
-  # Note: per_day_usd requires Phase 4 SQLite persistence to enforce across runs.
-  per_task_usd: null
-  per_session_usd: null
-  per_day_usd: null
-
-# Tool-level HITL configuration (HITL-01)
-# Mark individual tools as requiring human approval before execution.
-# Uncomment and call load_hitl_config() from your bootstrap to activate.
-# tools:
-#   delete_file:
-#     require_approval: true
-#   write_file:
-#     require_approval: true
-
-# Global HITL timeout (HITL-05)
-# Time in seconds to wait for terminal input before auto-denying.
-# hitl:
-#   timeout_seconds: 30
+  per_task_usd: 1
+  per_session_usd: 5
+  per_day_usd: 10
