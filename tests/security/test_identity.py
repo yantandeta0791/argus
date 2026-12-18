@@ -15,9 +15,9 @@ def test_get_caller_context_defaults_to_none_and_zero():
 
 def test_set_and_get_caller_context():
     from argus.security.identity import (
-        set_caller_context,
         get_caller_context,
         reset_caller_context,
+        set_caller_context,
     )
 
     tokens = set_caller_context("agent_a", 2)
@@ -31,9 +31,9 @@ def test_set_and_get_caller_context():
 
 def test_reset_caller_context_restores_previous_values():
     from argus.security.identity import (
-        set_caller_context,
         get_caller_context,
         reset_caller_context,
+        set_caller_context,
     )
 
     # Set initial context
@@ -55,7 +55,7 @@ def test_reset_caller_context_restores_previous_values():
 
 
 def test_set_caller_context_returns_tokens_tuple():
-    from argus.security.identity import set_caller_context, reset_caller_context
+    from argus.security.identity import reset_caller_context, set_caller_context
 
     tokens = set_caller_context("agent_b", 3)
     assert isinstance(tokens, tuple)
@@ -92,13 +92,17 @@ def test_agent_registry_resolves_known_caller_id():
     assert role == "supervisor_role"
 
 
-def test_agent_registry_falls_back_for_unknown_caller_id():
+def test_agent_registry_rejects_unknown_caller_id():
     from argus.security.identity import AgentRegistry, AgentRegistryConfig
 
     config = AgentRegistryConfig(agents={"supervisor": "supervisor_role"})
     registry = AgentRegistry(config)
-    role = registry.resolve_role("unknown_agent", "fallback")
-    assert role == "fallback"
+    import pytest
+
+    from argus.security.exceptions import PermissionDeniedError
+
+    with pytest.raises(PermissionDeniedError):
+        registry.resolve_role("unknown_agent", "admin")
 
 
 def test_agent_registry_returns_fallback_when_config_is_none():
@@ -128,7 +132,7 @@ def test_agent_registry_max_depth_default_when_config_none():
 
 
 def test_delegation_depth_error_is_argus_security_error():
-    from argus.security.exceptions import DelegationDepthError, ArgusSecurityError
+    from argus.security.exceptions import ArgusSecurityError, DelegationDepthError
 
     assert issubclass(DelegationDepthError, ArgusSecurityError)
 
@@ -171,7 +175,7 @@ def test_gate_type_identity_exists():
 
 
 def test_security_event_accepts_caller_id_and_hop_depth():
-    from argus.security.events import SecurityEvent, GateType
+    from argus.security.events import GateType, SecurityEvent
 
     event = SecurityEvent(
         gate=GateType.IDENTITY,
@@ -184,7 +188,7 @@ def test_security_event_accepts_caller_id_and_hop_depth():
 
 
 def test_security_event_defaults_caller_id_and_hop_depth():
-    from argus.security.events import SecurityEvent, GateType
+    from argus.security.events import GateType, SecurityEvent
 
     event = SecurityEvent(gate=GateType.PERMISSION, outcome="allowed")
     assert event.caller_id is None

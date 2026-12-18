@@ -5,18 +5,18 @@ Phase 1 exports: security foundation (all gates, exceptions, events).
 Phase 2 will add: state machine, tool contracts.
 """
 
+from argus.security.audit.chain import verify_chain
+from argus.security.events import GateType, SecurityEvent
 from argus.security.exceptions import (
     ArgusSecurityError,
-    PermissionDeniedError,
-    InjectionDetectedError,
-    EgressViolationError,
     AuditUnavailableError,
+    EgressViolationError,
+    InjectionDetectedError,
+    PermissionDeniedError,
 )
-from argus.security.events import SecurityEvent, GateType
-from argus.security.gateway import SecurityGateway, GatewayConfig
-from argus.security.audit.chain import verify_chain
+from argus.security.gateway import GatewayConfig, SecurityGateway
 
-__version__ = "0.2.0"
+__version__ = "0.8.0"
 
 __all__ = [
     # Exceptions (Phase 2 catches these at state machine boundary)

@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 import typer
-from rich.panel import Panel
 from rich import box
+from rich.markup import escape
+from rich.panel import Panel
 
 from argus.cli.output import console
 from argus.policy.report import summarize_decisions
-
 
 # ---------------------------------------------------------------------------
 # Duration parser
@@ -83,7 +83,11 @@ def _normalize_event(event: dict) -> dict:
     to gate/outcome so that both audit.jsonl and security.jsonl records render correctly.
     """
     if "gate" in event:
-        return event
+        outcome = event.get("outcome")
+        return {
+            **event,
+            "outcome": {"allow": "allowed", "block": "blocked"}.get(outcome, outcome),
+        }
     event_type = event.get("event_type", "")
     mapping = {
         "tool_call_pre": ("audit", "allowed"),
@@ -96,7 +100,7 @@ def _normalize_event(event: dict) -> dict:
 
 def _is_shadow_policy_decision(event: dict) -> bool:
     """Return whether an event belongs in the shadow-policy audit view."""
-    return event.get("outcome") == "would_block" or (
+    return (
         event.get("event_type") == "policy_decision" and event.get("mode") == "shadow"
     )
 
@@ -117,7 +121,7 @@ def _derive_severity(event: dict) -> str:
 
     if gate == "prompt_shield" and outcome == "blocked":
         return "CRITICAL"
-    if (gate, outcome) in _HIGH_SEVERITY_PAIRS:
+    if outcome == "blocked" or (gate, outcome) in _HIGH_SEVERITY_PAIRS:
         return "HIGH"
     return "INFO"
 
@@ -151,7 +155,7 @@ def _matches_filters(
     """Return True if the event passes ALL active filters (None means no filter)."""
     if type_filter is not None and event.get("gate") != type_filter:
         return False
-    if severity is not None and _derive_severity(event) != severity:
+    if severity is not None and _derive_severity(event) != severity.upper():
         return False
     if since_dt is not None or until_dt is not None:
         event_ts = _parse_event_timestamp(event)
@@ -199,6 +203,8 @@ def _render_event(event: dict) -> None:
     except (ValueError, TypeError):
         timestamp_str = raw_ts
 
+    timestamp_str = escape(str(timestamp_str))
+    gate = escape(str(gate))
     lines = [
         f"[dim]{timestamp_str}[/dim]",
         f"[bold]{gate}[/bold]",
@@ -224,34 +230,36 @@ def _render_event(event: dict) -> None:
         if policy_hash := event.get("policy_hash"):
             lines.append(f"policy_hash: {policy_hash[:12]}")
 
-    content = "\n".join(lines)
+    content = "\n".join([*lines[:2], *map(escape, lines[2:])])
     console.print(Panel(content, box=box.ROUNDED, border_style=border_color))
 
 
-def _render_summary(log_path: Path) -> None:
+def _render_summary(log_path: Path, *filters) -> None:
     """Render a rollout report from a JSONL stream without coalescing policies."""
-    summary = summarize_decisions(_iter_events(log_path))
+    summary = summarize_decisions(
+        e
+        for e in _iter_events(log_path)
+        if not filters or _matches_filters(_normalize_event(e), *filters)
+    )
     hashes = (
         ", ".join(policy_hash[:12] for policy_hash in summary.policy_hashes) or "none"
     )
-    console.print(f"Shadow policy summary: hash {hashes}")
-    if len(summary.policy_hashes) == 1:
+    console.print(f"Shadow policy summary: hash {escape(hashes)}")
+    if summary.policy_hashes:
         console.print(
             f"{summary.total_would_blocks} would-block decisions / "
-            f"{summary.total_decisions} evaluated calls"
+            f"{summary.total_decisions} decisions / {summary.total_invocations} unique invocations"
         )
     if summary.warning:
         console.print(f"WARNING: {summary.warning}")
     for policy_hash in summary.policy_hashes:
         evaluated, would_blocks = summary.totals_by_policy_hash[policy_hash]
-        console.print(f"\nPolicy hash: {policy_hash[:12]}")
-        console.print(
-            f"{would_blocks} would-block decisions / {evaluated} evaluated calls"
-        )
+        console.print(f"\nPolicy hash: {escape(policy_hash[:12])}")
+        console.print(f"{would_blocks} would-block decisions / {evaluated} decisions")
         for (gate, tool_name, rule), count in sorted(
-            summary.groups.get(policy_hash, {}).items()
+            summary.groups.get(policy_hash, {}).items(), key=lambda item: str(item[0])
         ):
-            console.print(f"{gate}\t{tool_name}\t{rule or ''}\t{count}")
+            console.print(escape(f"{gate}\t{tool_name}\t{rule or ''}\t{count}"))
 
 
 # ---------------------------------------------------------------------------
@@ -260,8 +268,10 @@ def _render_summary(log_path: Path) -> None:
 
 
 def audit_command(
-    log: Path = typer.Option(
-        Path("./runs/security.jsonl"),
+    action: Optional[str] = typer.Argument(None),
+    target: Optional[Path] = typer.Argument(None),
+    log: Optional[Path] = typer.Option(
+        None,
         help="Path to JSONL audit log file.",
     ),
     type: Optional[str] = typer.Option(  # noqa: A002
@@ -287,18 +297,32 @@ def audit_command(
     shadow: bool = typer.Option(
         False, "--shadow", help="Show shadow policy decisions."
     ),
-    summary: Optional[Path] = typer.Option(
-        None, "--summary", help="Render a shadow-policy summary from this JSONL log."
+    summary: bool = typer.Option(
+        False, "--summary", help="Render a shadow-policy summary."
     ),
 ) -> None:
     """Stream and render the Argus JSONL audit log as Rich panels."""
-    if summary is not None:
-        if not summary.exists() or summary.stat().st_size == 0:
-            console.print("No audit events found. Run `argus run` to generate events.")
-            return
-        _render_summary(summary)
-        return
+    if action == "verify":
+        from argus.security.audit.chain import verify_chain
 
+        path = target or log
+        if not path or not path.is_file() or not path.stat().st_size:
+            raise typer.BadParameter("Expected a nonempty audit log")
+        broken = verify_chain(str(path))
+        if broken:
+            typer.echo(f"Broken audit chain at lines {broken}")
+            raise typer.Exit(1)
+        typer.echo("Audit chain verified")
+        return
+    if action and not summary:
+        raise typer.BadParameter("Unknown audit action")
+    log = log or (
+        Path(action)
+        if action
+        else Path(
+            "./runs/audit.jsonl" if shadow or summary else "./runs/security.jsonl"
+        )
+    )
     # Resolve log existence and emptiness
     if not log.exists() or log.stat().st_size == 0:
         console.print("No audit events found. Run `argus run` to generate events.")
@@ -312,6 +336,9 @@ def audit_command(
     if until is not None:
         until_dt = _parse_duration(until)
 
+    if summary:
+        _render_summary(log, type, severity, since_dt, until_dt)
+        return
     matched_count = 0
     for raw_event in _iter_events(log):
         event = _normalize_event(raw_event)

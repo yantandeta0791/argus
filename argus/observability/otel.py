@@ -16,7 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from opentelemetry.sdk.resources import Resource, SERVICE_NAME
+from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import (
     SimpleSpanProcessor,
@@ -108,7 +108,12 @@ class OtelEmitter:
     ) -> None:
         """Emit a gen_ai.client.operation span for an LLM call (OBS-02)."""
         with self._tracer.start_as_current_span("gen_ai.client.operation") as span:
-            span.set_attribute(_GEN_AI_SYSTEM, "anthropic")
+            span.set_attribute(
+                _GEN_AI_SYSTEM,
+                model.partition("/")[0]
+                if "/" in model
+                else ("anthropic" if model.startswith("claude") else "openai"),
+            )
             span.set_attribute(_GEN_AI_OPERATION_NAME, "chat")
             span.set_attribute(_GEN_AI_REQUEST_MODEL, model)
             span.set_attribute(_GEN_AI_RESPONSE_MODEL, model)

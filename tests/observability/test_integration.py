@@ -1,11 +1,12 @@
 async def test_full_run_produces_trace_and_security_and_spans(tmp_path):
     """End-to-end: StateMachine run with obs= produces all 3 output files."""
-    from argus.observability.manager import ObservabilityManager, ObsConfig
+    import json
+
     from argus.engine.machine import StateMachine
     from argus.engine.states import RunContext
-    from argus.security.gateway import SecurityGateway, GatewayConfig
+    from argus.observability.manager import ObsConfig, ObservabilityManager
     from argus.security.audit.logger import AuditLogger
-    import json
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     trace_path = tmp_path / "trace.jsonl"
     sec_path = tmp_path / "security.jsonl"
@@ -40,11 +41,12 @@ async def test_full_run_produces_trace_and_security_and_spans(tmp_path):
 
 async def test_security_stream_receives_gateway_events(tmp_path):
     """OBS-04: SecurityGateway fires obs.on_security_event for permission blocks."""
-    from argus.observability.manager import ObservabilityManager, ObsConfig
-    from argus.security.gateway import SecurityGateway, GatewayConfig
-    from argus.security.audit.logger import AuditLogger
-    from argus.security.permission.policy import PolicyConfig
     import json
+
+    from argus.observability.manager import ObsConfig, ObservabilityManager
+    from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
+    from argus.security.permission.policy import PolicyConfig
 
     sec_path = tmp_path / "security.jsonl"
     obs = ObservabilityManager(ObsConfig(security_stream_path=sec_path))
@@ -52,7 +54,9 @@ async def test_security_stream_receives_gateway_events(tmp_path):
     policy = PolicyConfig(
         rules=[{"role": "reader", "tool": "read_file", "effect": "allow"}]
     )
-    audit = AuditLogger(socket_path=str(tmp_path / "audit.sock"))
+    from unittest.mock import Mock
+
+    audit = Mock(spec=AuditLogger)
     gateway = SecurityGateway(
         GatewayConfig(permissions=policy),
         audit_logger=audit,

@@ -1,18 +1,18 @@
-"""
-argus.llm — LiteLLM-backed LLM integration layer.
+"""Lazy public API for LLM integrations."""
 
-Public API:
-    LLMRouter    — implements LLMCallable Protocol; inject into StateMachine
-    ModelConfig  — per-state and per-task model selection config
-    SpendConfig  — spend cap configuration (per-task, per-session)
-    SpendTracker — in-memory cost accumulator; provides cost_hook for StateMachine
-    StateCostEntry — per-state cost record stored in RunResult.cost_breakdown
-    load_config  — reads argus.yaml and returns ModelConfig
-"""
+from importlib import import_module
 
-from argus.llm.config import ModelConfig, SpendConfig, load_config
-from argus.llm.tracker import SpendTracker, StateCostEntry
-from argus.llm.router import LLMRouter
+
+def __getattr__(name):
+    if name not in __all__:
+        raise AttributeError(name)
+    module = {
+        "LLMRouter": "router",
+        "SpendTracker": "tracker",
+        "StateCostEntry": "tracker",
+    }.get(name, "config")
+    return getattr(import_module(f"argus.llm.{module}"), name)
+
 
 __all__ = [
     "LLMRouter",

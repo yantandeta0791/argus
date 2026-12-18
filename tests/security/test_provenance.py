@@ -29,7 +29,9 @@ def test_accepts_string_value():
 
 
 def test_default_is_user_originated():
-    assert get_provenance() == Provenance.USER_ORIGINATED
+    from contextvars import Context
+
+    assert Context().run(get_provenance) == Provenance.USER_ORIGINATED
 
 
 def test_reset_restores_previous_value():
@@ -54,5 +56,6 @@ def test_token_based_reset_is_async_safe():
 
     import asyncio
 
+    before = get_provenance()
     asyncio.run(inner())
-    assert get_provenance() == Provenance.USER_ORIGINATED
+    assert get_provenance() == before

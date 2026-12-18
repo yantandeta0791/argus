@@ -9,13 +9,13 @@ at install time and refuses to run skills whose hash does not match the manifest
 
 Hashing algorithm:
   1. Collect all files via rglob("*"), skip directories
-  2. Exclude files where any path component is in {"__pycache__", ".git"} or suffix is ".pyc"
+  2. Exclude files where any path component is in {"__pycache__"} or suffix is ".pyc"
   3. Sort by relative path string for deterministic ordering
   4. For each file: update hasher with relative path (UTF-8) then file content (bytes)
   5. Return "sha256:<hex-digest>"
 
 Hash format: "sha256:<64-char-hex-digest>"
-Exclusions: __pycache__/, .git/, *.pyc, skill.yaml (manifest contains the hash)
+Exclusions: __pycache__/, *.pyc, root skill.yaml (manifest contains the hash)
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-HASH_EXCLUDE_PATTERNS: set[str] = {"__pycache__", ".git"}
+HASH_EXCLUDE_PATTERNS: set[str] = {"__pycache__"}
 
 
 def _should_exclude(rel_path: Path) -> bool:
@@ -36,7 +36,7 @@ def _should_exclude(rel_path: Path) -> bool:
     if rel_path.suffix == ".pyc":
         return True
     # Exclude the manifest itself -- it contains the hash (chicken-and-egg)
-    if rel_path.name == "skill.yaml":
+    if rel_path == Path("skill.yaml"):
         return True
     return False
 
@@ -71,9 +71,9 @@ def compute_content_hash(skill_dir: Path) -> str:
     # Hash: for each file, feed relative path then content
     hasher = hashlib.sha256()
     for rel_path in files:
-        hasher.update(str(rel_path).encode("utf-8"))
-        full_path = skill_dir / rel_path
-        hasher.update(full_path.read_bytes())
+        data = (skill_dir / rel_path).read_bytes()
+        hasher.update(f"FILE:{rel_path.as_posix()}\0{len(data)}\0".encode())
+        hasher.update(data)
 
     return f"sha256:{hasher.hexdigest()}"
 
@@ -88,5 +88,10 @@ def verify_content_hash(skill_dir: Path, expected_hash: str) -> bool:
     Returns:
         True if hashes match, False otherwise.
     """
+    if any(
+        p.is_symlink() or p.suffix.lower() == ".pyc" or p.name == "__pycache__"
+        for p in skill_dir.rglob("*")
+    ):
+        return False
     actual = compute_content_hash(skill_dir)
     return actual == expected_hash

@@ -2,19 +2,22 @@ import pytest
 
 
 def test_deny_by_policy(mock_policy_config):
-    from argus.security.permission.enforcer import PermissionEnforcer
     from argus.security.exceptions import PermissionDeniedError
+    from argus.security.permission.enforcer import PermissionEnforcer
 
     enforcer = PermissionEnforcer(mock_policy_config)
     with pytest.raises(PermissionDeniedError):
         enforcer.enforce(role="reader", tool_name="write_file")
 
 
-def test_permissive_default():
+def test_deny_default():
     from argus.security.permission.enforcer import PermissionEnforcer
 
     enforcer = PermissionEnforcer(None)
-    enforcer.enforce(role="any_role", tool_name="any_tool")  # must not raise
+    from argus.security.exceptions import PermissionDeniedError
+
+    with pytest.raises(PermissionDeniedError):
+        enforcer.enforce(role="any_role", tool_name="any_tool")
 
 
 def test_role_immutable(mock_policy_config):
@@ -48,9 +51,9 @@ def test_wildcard_allow_permits_any_tool():
 
 
 def test_wildcard_allow_does_not_grant_other_roles():
+    from argus.security.exceptions import PermissionDeniedError
     from argus.security.permission.enforcer import PermissionEnforcer
     from argus.security.permission.policy import PolicyConfig, PolicyRule
-    from argus.security.exceptions import PermissionDeniedError
 
     config = PolicyConfig(rules=[PolicyRule(role="admin", tool="*", effect="allow")])
     enforcer = PermissionEnforcer(config)
@@ -60,9 +63,9 @@ def test_wildcard_allow_does_not_grant_other_roles():
 
 
 def test_deny_rule_blocks_even_with_wildcard_allow():
+    from argus.security.exceptions import PermissionDeniedError
     from argus.security.permission.enforcer import PermissionEnforcer
     from argus.security.permission.policy import PolicyConfig, PolicyRule
-    from argus.security.exceptions import PermissionDeniedError
 
     config = PolicyConfig(
         rules=[
@@ -77,9 +80,9 @@ def test_deny_rule_blocks_even_with_wildcard_allow():
 
 
 def test_deny_rule_blocks_specific_tool():
+    from argus.security.exceptions import PermissionDeniedError
     from argus.security.permission.enforcer import PermissionEnforcer
     from argus.security.permission.policy import PolicyConfig, PolicyRule
-    from argus.security.exceptions import PermissionDeniedError
 
     config = PolicyConfig(
         rules=[

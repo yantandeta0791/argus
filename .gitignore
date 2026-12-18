@@ -49,6 +49,7 @@ Thumbs.db
 # Argus runtime artifacts
 runs/
 *.jsonl
+!tests/security/fixtures/v080-multirun.jsonl
 *.db
 
 # AI workflow planning (internal — not for public consumption)
@@ -58,3 +59,4 @@ docs/plans/
 
 # Lock files (library — not application)
 uv.lock
+.archify/

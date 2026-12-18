@@ -24,7 +24,7 @@ jobs:
         run: uv venv --python ${{ matrix.python-version }} && uv pip install ".[dev,langchain,crewai,autogen,mcp,rest]"
 
       - name: Run tests
-        run: uv run pytest tests/ --tb=short
+        run: PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ --tb=short
 
   lint:
     runs-on: ubuntu-latest

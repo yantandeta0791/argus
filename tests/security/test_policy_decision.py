@@ -40,6 +40,9 @@ def test_policy_decision_to_audit_event_has_stable_schema():
     )
 
     assert decision.to_audit_event() == {
+        "timestamp": decision.timestamp,
+        "invocation_id": decision.invocation_id,
+        "policy_metadata": decision.policy_metadata,
         "event_type": "policy_decision",
         "decision_id": "decision-123",
         "mode": "shadow",

@@ -27,7 +27,11 @@ def make_gateway(**config_kwargs) -> tuple[SecurityGateway, CaptureAudit]:
 
 def policy_decisions(audit: CaptureAudit) -> list[dict]:
     return [
-        event for event in audit.sent if event.get("event_type") == "policy_decision"
+        event
+        for event in audit.sent
+        if event.get("event_type") == "policy_decision"
+        and event["gate"] in ("permission", "provenance")
+        and event["outcome"] != "skip"
     ]
 
 

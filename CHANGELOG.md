@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Enforce provenance scopes, typed argument and result inspection, constrained denials and webhook reply verification. Update skill digests for framed file hashing.
+- Harden audit recovery, sidecar availability, adapter error handling, burst detection and run cost reporting.
+
+## [0.8.0] - 2026-08-22
+
+### Added
+
+- Shadow policy evaluation and rollout summaries for permission and provenance decisions.
+- Policy identity metadata and adversarial checks for agent security controls.
+
 ## [0.2.0] - 2026-03-08
 
 ### Added
@@ -40,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Observability: JSONL execution trace, OpenTelemetry spans, cost reporting, security event stream
 - CLI: `argus demo` (scripted benchmark), `argus run` (full runtime), `argus scan` (static analysis)
 
-[Unreleased]: https://github.com/yantandeta0791/argus/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/yantandeta0791/argus/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/yantandeta0791/argus/compare/v0.2.0...v0.8.0
 [0.2.0]: https://github.com/yantandeta0791/argus/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/yantandeta0791/argus/releases/tag/v0.1.0

@@ -58,6 +58,7 @@ async def test_separate_process(tmp_socket_path, tmp_path):
             log_file,
         ],
         env={
+            "PYTHONDONTWRITEBYTECODE": "1",
             "PATH": "/usr/bin:/bin",
             "HOME": "/tmp",
             "PYTHONPATH": str(__import__("pathlib").Path.cwd()),

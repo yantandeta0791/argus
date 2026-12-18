@@ -12,18 +12,6 @@
 | [policy-shadow-mode.md](policy-shadow-mode.md) | **v0.8** — safe policy observation, decision evidence, rollout procedure, threat model |
 | [skills.md](skills.md) | Skill manifests, trust tiers, lifecycle stages |
 
-## Gate order (complete)
+## Execution order
 
-```
-PRE-CALL                              POST-CALL
-0.5  Identity (caller_id, hop depth)   3    Injection scan (hard stop)
-0.75 Provenance requirement check      4    Secret/PII redaction (soft block)
-1    Permission (RBAC, hard stop)      5.5  Egress volume anomaly
-1.5  HITL approval (merged banner)     5    Egress allowlist (log-only or enforce)
-1.75 Frequency anomaly pre-compute     6    Audit post-call (hard stop)
-2    Audit pre-call (hard stop)
-         [ tool executes ]
-```
-
-All gates are deterministic Python. LLM output enters only as `tool_output`
-at Gate 3 and can never influence gate logic.
+Identity, provenance, permission, destination checks, frequency checks and approval precede execution. Output screening, redaction, size checks and manifest checks follow it. Review the [security model](security-model.md) for limits and audit behavior.

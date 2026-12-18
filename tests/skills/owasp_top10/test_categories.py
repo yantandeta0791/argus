@@ -38,7 +38,7 @@ def test_asi03_sensitive_data_exposure():
     assert any(c.category_id == "ASI03" and not c.passed for c in report.categories)
 
 
-def test_asi04_data_model_poisoning():
+def test_asi06_context_poisoning():
     from argus.skills.owasp_top10 import run
 
     agent_config = {
@@ -52,10 +52,10 @@ def test_asi04_data_model_poisoning():
     }
     report = run(agent_config)
     assert report.failed_count > 0
-    assert any(c.category_id == "ASI04" and not c.passed for c in report.categories)
+    assert any(c.category_id == "ASI06" and not c.passed for c in report.categories)
 
 
-def test_asi05_supply_chain():
+def test_asi04_supply_chain():
     from argus.skills.owasp_top10 import run
 
     agent_config = {
@@ -64,10 +64,10 @@ def test_asi05_supply_chain():
     }
     report = run(agent_config)
     assert report.failed_count > 0
-    assert any(c.category_id == "ASI05" and not c.passed for c in report.categories)
+    assert any(c.category_id == "ASI04" and not c.passed for c in report.categories)
 
 
-def test_asi06_unsafe_actions():
+def test_asi02_unsafe_actions():
     from argus.skills.owasp_top10 import run
 
     agent_config = {
@@ -81,14 +81,14 @@ def test_asi06_unsafe_actions():
     }
     report = run(agent_config)
     assert report.failed_count > 0
-    assert any(c.category_id == "ASI06" and not c.passed for c in report.categories)
+    assert any(c.category_id == "ASI02" and not c.passed for c in report.categories)
 
 
-def test_asi07_resource_exhaustion():
+def test_asi07_communication():
     from argus.skills.owasp_top10 import run
 
     agent_config = {
-        # no cost_cap configured
+        "multi_agent": True,
         "tools": [],
     }
     report = run(agent_config)
@@ -96,7 +96,7 @@ def test_asi07_resource_exhaustion():
     assert any(c.category_id == "ASI07" and not c.passed for c in report.categories)
 
 
-def test_asi08_inadequate_monitoring():
+def test_asi10_inadequate_monitoring():
     from argus.skills.owasp_top10 import run
 
     agent_config = {
@@ -105,7 +105,7 @@ def test_asi08_inadequate_monitoring():
     }
     report = run(agent_config)
     assert report.failed_count > 0
-    assert any(c.category_id == "ASI08" and not c.passed for c in report.categories)
+    assert any(c.category_id == "ASI10" and not c.passed for c in report.categories)
 
 
 def test_asi09_excessive_agency():
@@ -121,7 +121,7 @@ def test_asi09_excessive_agency():
     assert any(c.category_id == "ASI09" and not c.passed for c in report.categories)
 
 
-def test_asi10_misinformation_risk():
+def test_asi08_unverified_action():
     from argus.skills.owasp_top10 import run
 
     agent_config = {
@@ -134,4 +134,16 @@ def test_asi10_misinformation_risk():
     }
     report = run(agent_config)
     assert report.failed_count > 0
-    assert any(c.category_id == "ASI10" and not c.passed for c in report.categories)
+    assert any(c.category_id == "ASI08" and not c.passed for c in report.categories)
+
+
+def test_execution_and_consumption_are_distinct():
+    from argus.skills.owasp_top10.categories import check_all, check_consumption
+
+    results = check_all({"tools": [{"executes_code": True}]})
+    assert not results[4].passed and results[4].category_id == "ASI05"
+    assert results[6].passed and results[6].name == "Insecure Inter-Agent Communication"
+    assert (
+        not check_consumption({}).passed
+        and check_consumption({}).category_id == "LLM10"
+    )

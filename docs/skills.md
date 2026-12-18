@@ -4,7 +4,7 @@ Skills are the unit of capability in Argus. A skill is a Python package that shi
 
 ## What is a Skill Manifest?
 
-Every skill directory must contain a `skill.yaml` file. Argus loads this file at install time, validates it with Pydantic, and uses it to enforce permissions and isolation throughout the skill's execution.
+Every skill directory must contain a `skill.yaml` file. Argus validates the manifest with Pydantic. Route tool calls through the gateway and enforce isolation at the operating system boundary.
 
 ### skill.yaml Fields
 
@@ -41,7 +41,7 @@ Human-readable description of the skill's purpose.
 
 **`trust_tier`** (required, `TrustTier` enum)
 
-Determines the permission ceiling and sandbox strictness. See [Trust Tiers](#trust-tiers) below.
+Declares a trust level. Run untrusted code in a separately controlled environment. See [Trust Tiers](#trust-tiers) below.
 
 **`permissions`** (required, `list[str]`)
 
@@ -49,7 +49,7 @@ Explicit list of tool names this skill may invoke. Wildcard `"*"` is rejected by
 
 **`content_hash`** (required, string)
 
-SHA-256 hash of the skill's source files, prefixed with `"sha256:"`. Must be exactly `"sha256:"` followed by 64 lowercase hex characters. The `skill.yaml` file itself is excluded from the hash (chicken-and-egg: the manifest declares the hash but cannot be part of what is hashed).
+SHA-256 hash of the skill's source files, prefixed with `"sha256:"`. Must be exactly `"sha256:"` followed by 64 lowercase hex characters. Only the root `skill.yaml` manifest is excluded among manifests. The digest covers nested manifests and files under `.git/`. Each sorted file contributes a UTF-8 path and byte count separated by NULs before the raw bytes. Recompute existing package hashes after reviewing the files. Verification also rejects symlinks and compiled Python caches.
 
 Compute the hash with:
 
@@ -80,7 +80,7 @@ Descriptive labels for data sources the skill accesses (e.g., `"filesystem"`, `"
 
 **`egress_allowlist`** (optional, `list[str]`, default: `[]`)
 
-Hostnames the skill is allowed to contact. The `EgressChecker` logs violations against this list. In v1, violations are log-only. In v1.1, violations will raise `EgressViolationError`.
+Declared hostnames are checked against the gateway allowlist when a manifest is supplied. See [destination checks](egress-enforcement.md).
 
 **`timeout_s`** (optional, float, default: `30.0`)
 
@@ -90,9 +90,11 @@ Execution timeout in seconds. `SkillIsolator` passes this to `subprocess.run(tim
 
 Whether repeated execution produces the same result. `ToolRunner` does not retry non-idempotent tools on ambiguous failures (TOOL-04). Security Audit rule SA-006 warns if `idempotent=false` combined with `blast_radius=network`.
 
+Integrity verification rejects bytecode files, cache directories and symlinks. Use PYTHONDONTWRITEBYTECODE=1 when importing skills in a verified tree.
+
 ## Trust Tiers
 
-Trust tier determines the permission ceiling enforced by Argus.
+A trust tier labels the origin and review status of a skill.
 
 ### `builtin`
 
@@ -102,7 +104,7 @@ The three built-in skills (`security-audit`, `owasp-top10`, `credential-scanner`
 
 ### `verified`
 
-For third-party skills that have undergone manual review. The verification process is defined outside Argus in v1. This tier signals elevated trust and reduced sandbox strictness (full enforcement in v1.1 when Docker isolation is added).
+For third-party skills that have undergone manual review. The verification process is defined outside Argus in v1. The label provides no OS isolation.
 
 ### `community`
 
@@ -110,7 +112,7 @@ The default tier for open-source community skills. Standard trust; all lifecycle
 
 ### `untrusted`
 
-For unknown or unreviewed skills. Maximum sandbox strictness. Use this tier when loading skills from untrusted sources.
+For unknown or unreviewed skills. Use a separate isolated environment. Use this tier when loading skills from untrusted sources.
 
 ### Tier Enforcement
 
@@ -127,7 +129,7 @@ validate_trust_tier(manifest, Path("./my_skill"))
 
 ## Blast Radius Levels
 
-Blast radius declares the maximum impact scope. It is used by the security audit scanner and informs sandbox configuration.
+Blast radius declares the maximum impact scope. It is used by the security audit scanner for risk reporting.
 
 | Level | Description | Security Audit Rule |
 |-------|-------------|---------------------|
@@ -136,7 +138,7 @@ Blast radius declares the maximum impact scope. It is used by the security audit
 | `network` | Makes outbound network calls | SA-003: requires egress_allowlist |
 | `system` | Affects system-level resources (processes, kernel state) | SA-003: requires egress_allowlist |
 
-Skills with `blast_radius: system` will be subject to the strictest sandbox settings in v1.1 (gVisor isolation).
+Check system-wide capabilities before granting access.
 
 ## Writing a New Skill
 
@@ -285,57 +287,19 @@ argus scan ./my_skill --format json  # JSON output
 
 ### OWASP Agentic Top 10 Skill
 
-Tests an agent configuration dict against all 10 OWASP Agentic Security Initiative categories (ASI01–ASI10).
+The skill checks indicators for the [OWASP Agentic Top 10 (2026)](https://genai.owasp.org/top-10-for-agentic-applications-2026/). A pass means that the configured indicator was absent. Sparse inputs can hide risks. The results do not certify an agent.
 
 ```python
-from argus.skills.owasp_top10 import run as owasp_run
-from argus.skills.owasp_top10.report import OwaspReport, CategoryResult
+from argus.skills.owasp_top10 import run
+from argus.skills.owasp_top10.categories import check_consumption
 
-agent_config = {
-    "permissions": ["read_file", "search"],
-    "spend_cap": 5.00,
-    "audit_logging": True,
-    "tool_validation": True,
-}
-
-report: OwaspReport = owasp_run(agent_config)
-
-print(report.passed_count)   # number of categories passing
-print(report.failed_count)   # number of categories failing
-print(report.coverage_pct)   # percentage passing (0.0–100.0)
-print(report.generated_at)   # ISO 8601 timestamp
-
-for category in report.categories:
-    print(category.category_id)  # "ASI01" through "ASI10"
-    print(category.name)         # category name
-    print(category.passed)       # True | False
-    print(category.details)      # explanation
-```
-
-The skill checks are heuristic — they inspect the config dict for presence of security controls. A sparse or empty config dict will fail most checks. Checks use `.get()` with safe defaults, so partial configs are safe to pass.
-
-**Categories:**
-
-| ID | Name |
-|----|------|
-| ASI01 | Excessive Agency |
-| ASI02 | Prompt Injection Exposure |
-| ASI03 | Unbounded Resource Consumption |
-| ASI04 | Tool Call Governance |
-| ASI05 | Supply Chain Integrity |
-| ASI06 | Sensitive Data Handling |
-| ASI07 | Missing Cost Controls |
-| ASI08 | Memory Poisoning |
-| ASI09 | Identity Confusion |
-| ASI10 | Inadequate Audit Logging |
-
-The demo uses this skill to check for ASI07 (no cost cap configured):
-
-```python
-report = owasp_run({})  # empty config — no caps, no permissions
+report = run({"multi_agent": True})
 asi07 = next(c for c in report.categories if c.category_id == "ASI07")
-print(asi07.passed)  # False — no cost cap declared
+assert not asi07.passed
+assert check_consumption({}).category_id == "LLM10"
 ```
+
+Configure `inter_agent.authenticated` and `inter_agent.integrity_protected` to describe a multi-agent channel. The separate cost cap check maps to [LLM10](https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/).
 
 ### Credential Scanner Skill
 
@@ -391,7 +355,7 @@ Install → Verify → Sandbox → Execute → Monitor → Report → Revoke
 
 **Verify**: Compute SHA-256 hash of skill source files and compare against `content_hash` in the manifest. Raises `SkillIntegrityError` on mismatch. This is the integrity gate — no tampered skill proceeds past this stage.
 
-**Sandbox**: Configure isolation parameters based on trust tier and blast radius. In v1, logs the configuration. In v1.1, this stage will apply Docker container constraints.
+**Sandbox**: Record lifecycle events. This stage supplies no OS sandbox.
 
 **Execute**: Run the skill via `SkillIsolator` (subprocess with stripped environment). Captures stdout. Raises `RuntimeError` on non-zero exit code.
 
@@ -429,7 +393,7 @@ Every stage transition emits a `SecurityEvent` with `gate=GateType.SKILL_LIFECYC
 }
 ```
 
-A `blocked` outcome at the VERIFY stage indicates a hash mismatch and is always logged to the security stream.
+A `blocked` outcome at the VERIFY stage indicates a hash mismatch and is emitted to an optional event sink.
 
 ### Injecting Custom Lifecycle Dependencies
 

@@ -105,3 +105,18 @@ class SessionStore:
             (key, sid),
         )
         await self._conn.commit()
+
+    async def record_spend(self, usd: float):
+        await self._conn.execute(
+            """INSERT INTO spend_ledger(day,usd) VALUES(date('now'),?)
+            ON CONFLICT(day) DO UPDATE SET usd=usd+excluded.usd""",
+            (usd,),
+        )
+        await self._conn.commit()
+
+    async def daily_spend(self) -> float:
+        async with self._conn.execute(
+            "SELECT usd FROM spend_ledger WHERE day=date('now')"
+        ) as cursor:
+            row = await cursor.fetchone()
+            return row[0] if row else 0.0

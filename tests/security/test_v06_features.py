@@ -78,7 +78,9 @@ def test_egress_enforce_defaults_false():
 def test_policy_metadata_stamped_into_audit_events():
     from argus.llm.config import load_gateway_config
 
-    raw = {"policy": {"name": "prod-baseline", "version": "1.2.0"}}
+    raw = {
+        "policy": {"mode": "permissive", "name": "prod-baseline", "version": "1.2.0"}
+    }
     gw = SecurityGateway(config=load_gateway_config(raw), audit_logger=_CaptureAudit())
     gw.pre_tool_call("agent", "search", {})
     payload = gw._audit.sent[-1]
@@ -100,7 +102,12 @@ def test_policy_hash_changes_when_config_changes():
 def test_no_policy_section_means_no_stamp():
     from argus.llm.config import load_gateway_config
 
-    gw = SecurityGateway(config=load_gateway_config({}), audit_logger=_CaptureAudit())
+    gw = SecurityGateway(
+        config=load_gateway_config(
+            {"rbac": {"roles": {"agent": {"allow": ["search"]}}}}
+        ),
+        audit_logger=_CaptureAudit(),
+    )
     gw.pre_tool_call("agent", "search", {})
     assert "policy_name" not in gw._audit.sent[-1]
 
@@ -112,7 +119,7 @@ def test_corpus_builds_with_stable_ids():
     cases = build_corpus()
     ids = [c.id for c in cases]
     assert len(ids) == len(set(ids)), "duplicate corpus IDs"
-    assert all(c.id.startswith(("INJ-", "SEC-")) for c in cases)
+    assert all(c.id.startswith(("INJ-", "SEC-", "PROV-", "NET-", "OK-")) for c in cases)
 
 
 def test_full_corpus_detected_by_live_gates():
@@ -134,4 +141,6 @@ def test_runner_reports_misses_not_crashes():
         return text  # redacts nothing
 
     report = run_corpus(shield=blind_shield, redactor=broken_redactor)
-    assert report["failed"] == report["total"]
+    assert report["failed"] == sum(
+        c.category in ("injection", "secret") for c in build_corpus()
+    )

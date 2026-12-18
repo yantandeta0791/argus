@@ -5,10 +5,10 @@ SecurityEvent is the canonical record emitted by every gate when it fires.
 The metadata field is a forward-compatible escape hatch for Phase 7 observability.
 """
 
+import uuid
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
-import uuid
 
 from pydantic import BaseModel, Field
 
@@ -22,6 +22,7 @@ class GateType(str, Enum):
     EGRESS = "egress"
     SKILL_LIFECYCLE = "skill_lifecycle"
     HITL = "hitl"
+    PROVENANCE = "provenance"
     IDENTITY = "identity"
     ANOMALY = "anomaly"
 

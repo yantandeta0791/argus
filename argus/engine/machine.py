@@ -16,7 +16,8 @@ import copy
 import time
 from typing import Any, Callable
 
-from argus.engine.states import TaskState, RunContext, RunResult, LLMCallable
+from argus.engine.states import LLMCallable, RunContext, RunResult, TaskState
+from argus.security.redactor import SecretRedactor
 
 # Fixed forward sequence -- never re-ordered, never selected by LLM output (STM-02)
 TRANSITION_SEQUENCE: list[TaskState] = [
@@ -66,12 +67,18 @@ class StateMachine:
         llm_callable: LLMCallable | None = None,
         store: Any = None,
         obs: Any = None,
+        cost_entries: Callable | None = None,
     ) -> None:
         self._gateway = gateway
         self._cost_hook = cost_hook
         self._llm_callable = llm_callable
         self._store = store
         self._obs = obs
+        self._cost_entries = cost_entries
+        if cost_entries is None and callable(
+            getattr(type(llm_callable), "cost_entries", None)
+        ):
+            self._cost_entries = llm_callable.cost_entries
         # Resolve handlers -- missing states fall back to no-op (STM-01: all 5 states must fire)
         self._handlers: dict[TaskState, Any] = {
             state: (handlers or {}).get(state, _noop_handler)
@@ -79,6 +86,14 @@ class StateMachine:
         }
 
     async def run(self, context: RunContext) -> RunResult:
+        result = await self._run(context)
+        if self._cost_entries:
+            result.cost_breakdown = self._cost_entries()
+        if self._obs:
+            self._obs.on_run_complete(result)
+        return result
+
+    async def _run(self, context: RunContext) -> RunResult:
         """Execute the task through PLAN->EXECUTE->VERIFY->REFLECT->COMMIT.
 
         On any exception (including ArgusSecurityError from ToolRunner):
@@ -129,8 +144,6 @@ class StateMachine:
                 error=None,
                 success=True,
             )
-            if self._obs:
-                self._obs.on_run_complete(result)
             return result
 
         except Exception as exc:
@@ -138,10 +151,13 @@ class StateMachine:
             # ArgusSecurityError falls here too -- no special security handling in machine
             context.artifacts = snapshot.artifacts
             context.error = exc
+            redactor = getattr(self._gateway, "_log_redactor", None)
+            if not isinstance(redactor, SecretRedactor):
+                redactor = SecretRedactor()
             return RunResult(
                 task_id=context.task_id,
                 final_state=context.current_state,  # state where failure occurred
                 artifacts=context.artifacts,
-                error=str(exc),
+                error=redactor.redact(str(exc)),
                 success=False,
             )

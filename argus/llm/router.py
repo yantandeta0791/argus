@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any
 
 import litellm
@@ -45,6 +46,7 @@ class LLMRouter:
         tracker: SpendTracker,
         redactor: Any | None = None,
         obs: Any = None,
+        store=None,
     ) -> None:
         """
         Args:
@@ -60,6 +62,11 @@ class LLMRouter:
         self._tracker = tracker
         self._redactor = redactor
         self._obs = obs
+        self._store = store
+
+    def cost_entries(self) -> list[StateCostEntry]:
+        """Return the current run charges for state-machine completion."""
+        return self._tracker.entries()
 
     async def __call__(self, context: RunContext) -> dict[str, Any]:
         """Select model, call LiteLLM, record cost, return response dict.
@@ -83,6 +90,7 @@ class LLMRouter:
             context.task_id,
         )
 
+        started = time.monotonic()
         response = await litellm.acompletion(
             model=model,
             messages=messages,
@@ -90,14 +98,17 @@ class LLMRouter:
             max_tokens=_DEFAULT_MAX_TOKENS,
         )
 
+        duration_ms = (time.monotonic() - started) * 1000
         entry = StateCostEntry(
             state=str(context.current_state),
             model=model,
             input_tokens=response.usage.prompt_tokens,
             output_tokens=response.usage.completion_tokens,
-            cost_usd=response._hidden_params.get("response_cost", 0.0),
+            cost_usd=response._hidden_params.get("response_cost") or 0.0,
         )
         self._tracker.record(entry)
+        if self._store is not None:
+            await self._store.record_spend(entry.cost_usd)
 
         if self._obs:
             self._obs.on_llm_call(
@@ -105,7 +116,7 @@ class LLMRouter:
                 state=str(context.current_state),
                 usage={"input": entry.input_tokens, "output": entry.output_tokens},
                 cost_usd=entry.cost_usd,
-                duration_ms=0.0,
+                duration_ms=duration_ms,
             )
 
         return {"response": response.choices[0].message.content}
@@ -146,7 +157,8 @@ class LLMRouter:
 
         # Include artifacts for states that benefit from prior work context
         if (
-            context.current_state in (TaskState.VERIFY, TaskState.REFLECT)
+            context.current_state
+            in (TaskState.EXECUTE, TaskState.VERIFY, TaskState.REFLECT)
             and context.artifacts
         ):
             user_parts.append(

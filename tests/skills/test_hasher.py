@@ -61,3 +61,21 @@ def test_hash_prefix_format(tmp_skill_dir):
     h = compute_content_hash(tmp_skill_dir)
     assert h.startswith("sha256:")
     assert len(h.split(":")[1]) == 64
+
+
+def test_file_boundaries_and_hidden_entries(tmp_path):
+    from argus.skills.hasher import compute_content_hash, verify_content_hash
+
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"first")
+    b.write_bytes(b"second")
+    digest = compute_content_hash(tmp_path)
+    b.unlink()
+    a.write_bytes(b"firstb.pysecond")
+    assert not verify_content_hash(tmp_path, digest)
+    for filename in [".git/config", "nested/skill.yaml"]:
+        before = compute_content_hash(tmp_path)
+        path = tmp_path / filename
+        path.parent.mkdir()
+        path.write_text("unexpected")
+        assert not verify_content_hash(tmp_path, before)

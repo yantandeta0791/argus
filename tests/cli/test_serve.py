@@ -10,7 +10,9 @@ from unittest.mock import MagicMock, patch
 
 from typer.testing import CliRunner
 
-from argus.cli.serve import serve_command  # noqa: F401 — ensures importability at collection
+from argus.cli.serve import (
+    serve_command,  # noqa: F401 — ensures importability at collection
+)
 
 runner = CliRunner()
 
@@ -35,11 +37,14 @@ def test_serve_prints_address(tmp_path):
     from argus.cli.main import app
 
     config_path = tmp_path / "argus.yaml"
-    config_path.write_text(yaml.dump({"security": {}}))
+    config_path.write_text(yaml.dump({"rbac": {}}))
 
     # Patch uvicorn.Server.serve so the command returns immediately
     with patch("uvicorn.Server.serve", return_value=None):
-        result = runner.invoke(app, ["serve", "--config", str(config_path)])
+        result = runner.invoke(
+            app,
+            ["serve", "--insecure-allow-unauthenticated", "--config", str(config_path)],
+        )
 
     assert "listening on http://" in result.output
 

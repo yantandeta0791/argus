@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Callable
 
 from argus.security.events import GateType, SecurityEvent
+from argus.security.redactor.redactor import SecretRedactor
 
 
 class EgressChecker:
@@ -39,6 +40,7 @@ class EgressChecker:
         enforce: bool = False,
     ):
         self._allowlist = set(allowlist)
+        self._redactor = SecretRedactor()
         self._event_sink = event_sink
         self._enforce = enforce
 
@@ -46,7 +48,7 @@ class EgressChecker:
     def enforce(self) -> bool:
         return self._enforce
 
-    def check(self, hostname: str, skill_name: str) -> None:
+    def check(self, hostname: str, skill_name: str) -> bool:
         """Check hostname against the allowlist.
 
         In-allowlist: return silently.
@@ -56,18 +58,20 @@ class EgressChecker:
         from argus.security.exceptions import EgressViolationError
 
         if hostname in self._allowlist:
-            return  # allowed, no event
+            return False  # allowed, no event
 
+        safe_host = self._redactor.redact(hostname)
+        safe_allowlist = self._redactor.clean(sorted(self._allowlist))
         self._event_sink(
             SecurityEvent(
                 gate=GateType.EGRESS,
                 outcome="violation",
-                tool_name=skill_name,
-                blocked_value=hostname[:200],
-                rule_triggered=f"not in allowlist: {sorted(self._allowlist)}",
+                tool_name=self._redactor.redact(skill_name),
+                blocked_value=safe_host[:200],
+                rule_triggered=f"not in allowlist: {safe_allowlist}",
                 metadata={
-                    "allowlist": sorted(self._allowlist),
-                    "attempted_host": hostname,
+                    "allowlist": safe_allowlist,
+                    "attempted_host": safe_host,
                     "mode": "enforce" if self._enforce else "log_only",
                 },
             )
@@ -79,3 +83,4 @@ class EgressChecker:
                 rule=f"not in allowlist: {sorted(self._allowlist)}",
             )
         # log_only mode: violation recorded, call continues (v0.x behavior)
+        return True

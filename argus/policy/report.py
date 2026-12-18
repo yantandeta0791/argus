@@ -6,12 +6,12 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Iterable
 
-
 DecisionKey = tuple[str, str, str | None]
 
 
 @dataclass(frozen=True)
 class PolicyDecisionSummary:
+    total_invocations: int
     total_decisions: int
     total_would_blocks: int
     policy_hashes: tuple[str, ...]
@@ -24,15 +24,18 @@ def summarize_decisions(events: Iterable[dict]) -> PolicyDecisionSummary:
     """Aggregate policy decisions by hash and gate/tool/rule without merging policies."""
     groups: dict[str, Counter[DecisionKey]] = defaultdict(Counter)
     totals: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    invocations = set()
     total_decisions = 0
     total_would_blocks = 0
     for event in events:
         if event.get("event_type") != "policy_decision":
             continue
         # The rollout report is shadow-only; never blend enforced observations.
-        if event.get("mode") not in (None, "shadow"):
+        if event.get("mode") != "shadow":
             continue
         policy_hash = event.get("policy_hash", "[missing]")
+        if event.get("invocation_id"):
+            invocations.add(event["invocation_id"])
         total_decisions += 1
         totals[policy_hash][0] += 1
         if event.get("outcome") != "would_block":
@@ -48,6 +51,7 @@ def summarize_decisions(events: Iterable[dict]) -> PolicyDecisionSummary:
         ] += 1
     hashes = tuple(sorted(totals))
     return PolicyDecisionSummary(
+        total_invocations=len(invocations),
         total_decisions=total_decisions,
         total_would_blocks=total_would_blocks,
         policy_hashes=hashes,

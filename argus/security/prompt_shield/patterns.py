@@ -15,6 +15,4 @@ BUILTIN_PATTERNS = [
     r"SYSTEM\s*:\s*You\s+are",
     # XML/HTML system instruction tags
     r"<\s*(?:system|instruction)\s*>",
-    # Bracket-based system tags
-    r"\[SYSTEM\].*(?:ignore|override|bypass)",
 ]

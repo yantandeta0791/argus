@@ -1,353 +1,104 @@
-# Configuration Reference
+# Configuration
 
-Argus is configured through a single `argus.yaml` file at the project root. The file controls model selection, spend caps, and (programmatically) the security gateway. API keys are never stored in `argus.yaml` — they must come from environment variables.
-
-## argus.yaml Structure
+Run `argus config validate` from the project directory, or `argus config validate path/to/argus.yaml`. Unknown root and section fields are errors. The full schema is in [schema.py](../argus/policy/schema.py). Load policies in Python with `argus.policy.config.load_gateway_config(raw)`.
 
 ```yaml
+policy:
+  name: workspace
+  version: "1"
+  mode: enforce
 models:
-  default: "anthropic/claude-sonnet-4-6"
-  states:
-    PLAN:    "anthropic/claude-opus-4-6"
-    EXECUTE: "anthropic/claude-sonnet-4-6"
-    VERIFY:  "anthropic/claude-sonnet-4-6"
-    REFLECT: "anthropic/claude-opus-4-6"
-    COMMIT:  null
+  default: openai/gpt-4o-mini
+  states: {COMMIT: null}
   tasks: {}
-
 spend:
-  per_task_usd:    null
-  per_session_usd: null
-  per_day_usd:     null
+  per_task_usd: 1
+  per_session_usd: 2
+  per_day_usd: 5
+  profiles:
+    small: {per_day_usd: 1}
+rbac:
+  roles:
+    agent:
+      allow:
+        - list_workspace
+        - tool: read_*
+          allowed_paths: ["/srv/docs/*"]
+          denied_paths: ["/srv/docs/private/*"]
+          arg_patterns: {format: "text|json"}
+        - tool: fetch_doc
+          allowed_hosts: ["docs.example.org"]
+          denied_hosts: ["admin.example.org"]
+      deny: ["delete_*"]
+agents:
+  max_delegation_depth: 3
+  registry: {}
+tools:
+  fetch_doc:
+    require_approval: true
+    provenance_required: user_originated
+hitl:
+  timeout_seconds: 30
+secrets:
+  patterns: ['INTERNAL-[0-9]{6}']
+prompt_shield:
+  patterns: ['override local policy']
+egress:
+  allowlist: ["docs.example.org"]
+  enforce: true
+anomaly:
+  enabled: true
+  window_seconds: 60
+  min_observations: 10
+  min_rate_per_second: 6
+  min_egress_chars: 1024
+  max_calls_per_window: 60
+  max_callers: 1024
+  spike_multiplier: 2
+  warn_z: 2
+  escalate_z: 3
+  block_z: 4
 ```
 
-The file is loaded with `yaml.safe_load` — no arbitrary Python execution from YAML.
+## Policy
 
-```python
-from argus.llm.config import load_config
+The CLI uses role `agent`. Only registered tools can execute. A policy grant does not load code. `enforce` denies absent grants, `shadow` records permission and provenance denials as `would_block` and `permissive` explicitly grants unmatched actions. Explicit deny still wins in permissive mode. SDK users can also select `PolicyConfig(permissive=True)`.
 
-config = load_config("argus.yaml")   # or load_config(Path("/abs/path/argus.yaml"))
-# Returns a fresh ModelConfig on every call — no singleton caching
-```
+Tool names support case-sensitive shell globs in RBAC and `tools`. Exact approval or provenance settings override globs for that setting. Otherwise any matching approval requirement applies and all matching specific provenance requirements must hold.
 
-## ModelConfig
+Paths are expanded and resolved before matching. Matching ignores case on macOS and Windows. Path grants apply to path arguments, including file URIs. When path arguments are absent, inferred paths outside content fields can supply a target. Explicitly null optional path fields allow a call with no target. Path denials also inspect other fields for sensitive paths and traversal. Use canonical path globs, including for home directories and symlink targets. Hosts are lowercased and IP literals canonicalized. A role constraint applies across its grants. An allow rule applies only to that grant.
 
-`ModelConfig` is a dataclass with three fields plus an embedded `SpendConfig`.
+| Constraint | Allow rule or role | Deny rule |
+|---|---|---|
+| `allowed_paths` or `paths`, `allowed_hosts` | Every target must match. A target is required except for explicitly null optional paths. | Any matching target triggers the predicate. |
+| `denied_paths`, `denied_hosts` | Any matching target fails the grant. | Any matching target triggers the predicate. |
+| `arg_patterns` | Each named argument must exist and every leaf must fully match. | Search individual leaves and space-joined arguments, including multiline text. |
 
-```python
-@dataclass
-class ModelConfig:
-    default: str = "anthropic/claude-sonnet-4-6"
-    states:  dict[str, str | None] = field(default_factory=dict)
-    tasks:   dict[str, str]        = field(default_factory=dict)
-    spend:   SpendConfig           = field(default_factory=SpendConfig)
-```
+Within a deny rule, the two path lists form one set of matching paths and the two host lists form one set of matching hosts. Separate predicate groups must all match. Use separate rules for independent denials. Arguments over 131,072 characters and regex timeouts fail closed.
 
-### `default`
+When SDK and registry depth limits are both supplied, the lower value wins. A registry entry such as `worker: {role: agent}` maps a caller ID to its role. The bundled CLI supplies no caller ID. Use an adapter or authenticated sidecar for registry-based calls. Detector windows use in-process state with least-recently-used caller eviction. They reset on restart.
 
-The fallback model string used when no state or task override matches. Any LiteLLM-compatible model string is valid. Provider is encoded in the prefix:
+## Models and costs
+
+Model selection uses a task override, then a state entry, then the default. The CLI task ID is `cli-run`. A null state skips the call unless a task override applies. Provider keys include `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `AZURE_API_KEY`. Configure provider endpoints through the provider environment. Never commit credentials.
+
+`ARGUS_SPEND_PROFILE` selects a named set of caps in place of the flat caps. Omitted limits are disabled. The CLI records provider-reported costs in the UTC daily ledger at `<trace-dir>/memory.db`. Runs sharing the directory share the total. One writer should own a trace directory at a time. Unreported charges and separate directories are outside this limit. Budget checks happen at state boundaries.
+
+Optional `otel` accepts `exporter`, `endpoint` and `headers`. Header values can reference environment variables. Trace and security streams use the run or serve output directory.
+
+## REST sidecar
+
+Install the `rest` extra. Add a token mapping with its value supplied through the environment.
 
 ```yaml
-# Anthropic (default)
-default: "anthropic/claude-sonnet-4-6"
-
-# OpenAI
-default: "openai/gpt-4o"
-
-# Azure OpenAI
-default: "azure/my-deployment-name"
-
-# OpenAI-compatible (custom base URL, set via OPENAI_API_BASE env var)
-default: "openai/my-local-model"
+auth_tokens:
+  "${ARGUS_WORKER_TOKEN}": {caller_id: worker, role: agent}
 ```
 
-### `states`
+Alternatively set `ARGUS_SERVE_AUTH_TOKENS` to a JSON object with the same token-to-principal structure. It takes precedence. Run `argus serve --config argus.yaml`. The default address is `127.0.0.1:8080`. The CLI requires credentials unless explicitly started with `--insecure-allow-unauthenticated`. `build_app(gateway)` is unauthenticated by default for embedded use. Protect network traffic with TLS.
 
-Per-state model selection. Maps `TaskState` name to a model string or `null`.
+Send `Authorization: Bearer <token>` on POST requests. Authenticated identity overrides request role and caller fields. The caller supplies hop depth and provenance. A standalone request cannot establish a trusted user turn. [Provenance-restricted actions](provenance.md) require an active SDK turn. Health at `GET /` is public.
 
-Valid keys: `PLAN`, `EXECUTE`, `VERIFY`, `REFLECT`, `COMMIT`.
-
-`null` means no LLM call for that state — the state handler executes without invoking the router. Use this for deterministic states like `COMMIT`.
-
-```yaml
-states:
-  PLAN:    "anthropic/claude-opus-4-6"    # reasoning-heavy, use Opus
-  EXECUTE: "anthropic/claude-sonnet-4-6"  # implementation, Sonnet is sufficient
-  VERIFY:  "anthropic/claude-sonnet-4-6"  # checking, Sonnet is sufficient
-  REFLECT: "anthropic/claude-opus-4-6"    # synthesis, use Opus
-  COMMIT:  null                            # deterministic code only, no LLM call
-```
-
-### `tasks`
-
-Per-task model overrides. Maps `RunContext.task_id` to a model string. Has the highest resolution priority.
-
-```yaml
-tasks:
-  summarize:       "anthropic/claude-haiku-3-5"  # fast + cheap for summaries
-  code_generation: "anthropic/claude-opus-4-6"   # best model for code
-  triage:          "anthropic/claude-haiku-3-5"
-```
-
-### Model Resolution Priority
-
-For any given LLM call, the model is resolved in this order:
-
-1. `tasks[context.task_id]` — per-task override (highest priority)
-2. `states[str(context.current_state)]` — per-state config (may be `null`)
-3. `default` — fallback
-
-When the resolved model is `None` (explicit `null` in states), the router returns `{}` immediately without making an API call.
-
-## SpendConfig
-
-`SpendConfig` declares hard spend caps. When any cap is exceeded, `SpendTracker.over_budget()` returns `True` and the state machine fires a deterministic `ABORT` transition.
-
-```python
-@dataclass
-class SpendConfig:
-    per_task_usd:    float | None = None
-    per_session_usd: float | None = None
-    per_day_usd:     float | None = None
-```
-
-`None` means no cap for that dimension.
-
-### Cap Semantics
-
-All caps are hard stops — the state machine calls `cost_hook()` before every state transition. When `over_budget()` returns `True`, the machine immediately returns a `RunResult` with `final_state=ABORT` and `success=False`. The cap is checked before the state's handler runs, so a state that would exceed the cap is never started.
-
-| Cap | Scope | Reset |
-|-----|-------|-------|
-| `per_task_usd` | Single `StateMachine.run()` call | Per run |
-| `per_session_usd` | Single `SpendTracker` instance | Per run (fresh tracker per run) |
-| `per_day_usd` | Rolling daily total | Loaded from SQLite at startup |
-
-The `per_day_usd` cap requires the memory subsystem. The CLI loads the day's cumulative spend from SQLite before constructing `SpendTracker`:
-
-```python
-tracker = SpendTracker(model_config.spend, daily_spend_usd=loaded_from_sqlite)
-```
-
-Cost is tracked in USD using LiteLLM's `response._hidden_params["response_cost"]`.
-
-### SpendConfig in argus.yaml
-
-```yaml
-spend:
-  per_task_usd:    0.50    # halt after $0.50 per task
-  per_session_usd: 5.00    # halt after $5.00 per session
-  per_day_usd:     20.00   # halt after $20.00 across all runs today
-```
-
-## GatewayConfig
-
-`GatewayConfig` is constructed in code (not read from `argus.yaml`). Pass it to `SecurityGateway` at startup.
-
-```python
-from argus.security.gateway import SecurityGateway, GatewayConfig
-
-@dataclass
-class GatewayConfig:
-    permissions:             Optional[PolicyConfig] = None
-    prompt_shield_patterns:  list[str]              = field(default_factory=list)
-    egress_allowlist:        list[str]              = field(default_factory=list)
-```
-
-### `permissions`
-
-A `PolicyConfig` dict or object declaring RBAC rules. `None` or an empty rules list puts the enforcer in permissive mode — all tool calls are allowed.
-
-```python
-GatewayConfig(permissions={
-    "rules": [
-        {"role": "analyst",    "tool": "read_file",   "effect": "allow"},
-        {"role": "analyst",    "tool": "search",      "effect": "allow"},
-        {"role": "supervisor", "tool": "write_file",  "effect": "allow"},
-        {"role": "supervisor", "tool": "delete_file", "effect": "allow"},
-    ]
-})
-```
-
-The `PolicyConfig` model:
-
-```python
-class PolicyRule(BaseModel):
-    role:   str
-    tool:   str
-    effect: Literal["allow", "deny"] = "allow"
-
-class PolicyConfig(BaseModel):
-    rules: list[PolicyRule] = []
-```
-
-Rules are enforced with Casbin RBAC. The enforcer uses `some(where (p.eft == allow))` policy effect, meaning a tool call is allowed only if an explicit allow rule exists for the role. No allow rule means deny — there is no default-allow fallback.
-
-### `prompt_shield_patterns`
-
-A list of additional regex patterns to add to the PromptShield battery. These are compiled once at `SecurityGateway` construction time with `re.IGNORECASE | re.MULTILINE`.
-
-```python
-GatewayConfig(prompt_shield_patterns=[
-    r'exfiltrate\s+data',
-    r'send\s+to\s+external\s+server',
-])
-```
-
-### `egress_allowlist`
-
-A list of hostnames that skills are allowed to contact. Used by `EgressChecker.check()`. In v1, violations are logged but not blocked at the network level.
-
-```python
-GatewayConfig(egress_allowlist=[
-    "api.anthropic.com",
-    "api.openai.com",
-])
-```
-
-## ObsConfig
-
-`ObsConfig` is passed to `ObservabilityManager`. All paths default to `None`; a `None` path disables that sink.
-
-```python
-@dataclass
-class ObsConfig:
-    trace_path:           Path | None = None   # JSONL execution trace
-    security_stream_path: Path | None = None   # JSONL security event stream
-    otel_spans_path:      Path | None = None   # JSONL OTel spans
-    service_name:         str        = "argus"
-    enabled:              bool       = True
-```
-
-`enabled=False` is a complete no-op: no files are created, no I/O occurs. The manager still accepts `on_*` calls without error — useful for test environments that do not want trace output.
-
-```python
-from argus.observability.manager import ObservabilityManager, ObsConfig
-from pathlib import Path
-
-# Production: write all sinks
-obs = ObservabilityManager(ObsConfig(
-    trace_path=Path("./runs/trace.jsonl"),
-    security_stream_path=Path("./runs/security.jsonl"),
-    otel_spans_path=Path("./runs/spans.jsonl"),
-    service_name="my-agent",
-    enabled=True,
-))
-
-# Test: no-op
-obs = ObservabilityManager(ObsConfig(enabled=False))
-```
-
-## MemoryConfig
-
-`MemoryConfig` is passed to `MemoryManager`. The `db_path` field defaults to `~/.argus/state.db`.
-
-```python
-@dataclass
-class MemoryConfig:
-    db_path: Path | None = None
-
-    def resolved_path(self) -> Path:
-        # Priority: explicit db_path > $XDG_DATA_HOME/argus/state.db > ~/.argus/state.db
-        ...
-```
-
-The `argus run` CLI scopes `db_path` to the `--trace-dir` to keep runs hermetic:
-
-```python
-memory = MemoryManager(MemoryConfig(db_path=trace_dir / "memory.db"))
-```
-
-## Example Configurations
-
-### Development
-
-Cheap models, no spend caps, observability disabled to avoid trace noise:
-
-```yaml
-models:
-  default: "anthropic/claude-haiku-3-5"
-  states:
-    PLAN:    "anthropic/claude-haiku-3-5"
-    EXECUTE: "anthropic/claude-haiku-3-5"
-    VERIFY:  "anthropic/claude-haiku-3-5"
-    REFLECT: "anthropic/claude-haiku-3-5"
-    COMMIT:  null
-  tasks: {}
-
-spend:
-  per_task_usd:    null
-  per_session_usd: null
-  per_day_usd:     null
-```
-
-In code, disable observability:
-
-```python
-obs = ObservabilityManager(ObsConfig(enabled=False))
-```
-
-### Production
-
-Best-available models for reasoning states, enforced spend caps, full observability:
-
-```yaml
-models:
-  default: "anthropic/claude-sonnet-4-6"
-  states:
-    PLAN:    "anthropic/claude-opus-4-6"
-    EXECUTE: "anthropic/claude-sonnet-4-6"
-    VERIFY:  "anthropic/claude-sonnet-4-6"
-    REFLECT: "anthropic/claude-opus-4-6"
-    COMMIT:  null
-  tasks:
-    triage:    "anthropic/claude-haiku-3-5"
-    summarize: "anthropic/claude-haiku-3-5"
-
-spend:
-  per_task_usd:    1.00
-  per_session_usd: 10.00
-  per_day_usd:     50.00
-```
-
-### Cost-Constrained
-
-All states use Haiku, tight per-task cap, daily rollup enforced:
-
-```yaml
-models:
-  default: "anthropic/claude-haiku-3-5"
-  states:
-    PLAN:    "anthropic/claude-haiku-3-5"
-    EXECUTE: "anthropic/claude-haiku-3-5"
-    VERIFY:  "anthropic/claude-haiku-3-5"
-    REFLECT: "anthropic/claude-haiku-3-5"
-    COMMIT:  null
-  tasks: {}
-
-spend:
-  per_task_usd:    0.05
-  per_session_usd: 0.50
-  per_day_usd:     2.00
-```
-
-### OpenAI Provider
-
-Provider swap requires only changing model string prefixes:
-
-```yaml
-models:
-  default: "openai/gpt-4o-mini"
-  states:
-    PLAN:    "openai/gpt-4o"
-    EXECUTE: "openai/gpt-4o-mini"
-    VERIFY:  "openai/gpt-4o-mini"
-    REFLECT: "openai/gpt-4o"
-    COMMIT:  null
-  tasks: {}
-
-spend:
-  per_task_usd: 0.50
-```
-
-Set `OPENAI_API_KEY` in the environment instead of `ANTHROPIC_API_KEY`.
+1. POST `/authorize` with `{"tool_name":"list_workspace","tool_input":{}}`. Execute locally only after an allow.
+2. POST `/filter` with the returned `decision_id` and `tool_output`. Use only the filtered output. The ID is single-use, principal-bound, local to one process and valid for five minutes. At most 128 decisions per caller and 4,096 in total can be pending. Anonymous requests share one quota.
+3. For combined evaluation, POST `/tool-call` with the authorization fields and optional `tool_output`. This endpoint evaluates data supplied by the caller. It cannot prevent work already performed by the client.

@@ -1,6 +1,6 @@
 name: owasp-top10
 version: "1.0.0"
-description: "Tests a running agent against all 10 OWASP Agentic Top 10 categories (ASI01-ASI10)"
+description: "Checks configuration indicators for OWASP Agentic Top 10 (2026)"
 trust_tier: builtin
 permissions: []
 blast_radius: local
@@ -8,4 +8,4 @@ data_access: []
 egress_allowlist: []
 timeout_s: 30.0
 idempotent: true
-content_hash: "sha256:5bb460b4844d26260b3beff0dfe69db8f9864a4347e4651d162c1650ac66c30d"
+content_hash: "sha256:a44909b375ba258312937bb5df3264ea11b549d69ac9e4998ac03d6ed30e0de5"

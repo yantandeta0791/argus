@@ -5,22 +5,23 @@ HITLConfig -- per-tool approval requirements and global timeout setting.
 HITLGate   -- interactive terminal gate that pauses execution for human review.
 
 Design: fail-closed after one retry on invalid input. Timeout via select.select
-when stdin is a real tty; threading.Timer fallback for CI/pipe environments.
-Only stdlib used: select, threading, json, sys, dataclasses.
+when stdin is a real tty. Timed prompts fail closed on non-interactive stdin.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
+import http.client
 import json
 import select
 import sys
-import threading
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 
 
 @dataclass
@@ -37,11 +38,21 @@ class HITLConfig:
     timeout_seconds: int | None = None
     webhook_url: str | None = None
     webhook_secret: str | None = None
+    require_signed_response: bool = False
     webhook_timeout_seconds: float = 30.0
+    allow_unsigned_response: bool = False
+
+    def __post_init__(self):
+        if self.webhook_secret and not self.allow_unsigned_response:
+            self.require_signed_response = True
 
     def needs_approval(self, tool_name: str) -> bool:
         """Return True if this tool requires human approval before execution."""
-        return bool(self.require_approval.get(tool_name, False))
+        if tool_name in self.require_approval:
+            return self.require_approval[tool_name]
+        return any(
+            v and fnmatchcase(tool_name, k) for k, v in self.require_approval.items()
+        )
 
 
 class HITLGate:
@@ -125,7 +136,7 @@ class HITLGate:
             )
             print(f"\n[ARGUS ANOMALY] {spike_label} detected")
             print(
-                f"Rate: {observed} calls/window | Baseline: {baseline:.2f} | Z-score: {z_score:.2f}"
+                f"Observed: {observed} | Baseline: {baseline:.2f} | Z-score: {z_score:.2f}"
             )
             if recent_calls:
                 import time as _time
@@ -196,7 +207,7 @@ class HITLGate:
             timed_out=False,
         )
 
-    def _request_webhook(
+    def _prepare_webhook(
         self,
         *,
         tool_name: str,
@@ -206,8 +217,8 @@ class HITLGate:
         max_depth: int,
         anomaly_context: dict | None,
         provenance: str | None,
-    ) -> str:
-        """POST a signed approval request and return approve|deny|timeout|error.
+    ) -> tuple:
+        """Prepare the request payload, canonical body and signature headers.
 
         HMAC is over the exact JSON bytes and sent as `X-Argus-Signature:
         sha256=<hex>`. Operators should reject unsigned requests. The endpoint
@@ -235,23 +246,104 @@ class HITLGate:
             ).hexdigest()
             headers["X-Argus-Signature"] = f"sha256={signature}"
 
-        request = urllib.request.Request(
-            self._config.webhook_url, data=body, headers=headers, method="POST"
+        return payload, body, headers
+
+    def _verify(self, payload, raw, headers):
+        data = json.loads(raw)
+        signature = headers.get("X-Argus-Signature")
+        if not isinstance(data, dict) or time.time() > payload["expires_at"]:
+            return "error"
+        if signature is not None or self._config.require_signed_response:
+            secret = self._config.webhook_secret
+            if not secret or not isinstance(signature, str) or not signature.isascii():
+                return "error"
+            expected = (
+                "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+            )
+            if (
+                not hmac.compare_digest(expected, signature)
+                or data.get("request_id") != payload["request_id"]
+            ):
+                return "error"
+        if data.get("request_id", payload["request_id"]) != payload["request_id"]:
+            return "error"
+        return (
+            data.get("decision")
+            if data.get("decision") in ("approve", "deny")
+            else "error"
         )
+
+    def _request_webhook(self, **kwargs):
         try:
+            payload, body, headers = self._prepare_webhook(**kwargs)
+            request = urllib.request.Request(
+                self._config.webhook_url, data=body, headers=headers, method="POST"
+            )
             with urllib.request.urlopen(
                 request, timeout=self._config.webhook_timeout_seconds
             ) as response:
-                data = json.loads(response.read().decode())
-            return (
-                data.get("decision")
-                if data.get("decision") in {"approve", "deny"}
-                else "error"
-            )
+                return self._verify(
+                    payload, response.read(), getattr(response, "headers", {})
+                )
         except TimeoutError:
             return "timeout"
-        except (urllib.error.URLError, urllib.error.HTTPError, ValueError, OSError):
+        except (
+            http.client.HTTPException,
+            urllib.error.URLError,
+            ValueError,
+            OSError,
+            TypeError,
+            RecursionError,
+            OverflowError,
+        ):
             return "error"
+
+    async def acheck(self, **kwargs):
+        import httpx
+
+        from argus.security.exceptions import ApprovalDeniedError
+
+        if (
+            not self._config.needs_approval(kwargs["tool_name"])
+            and kwargs.get("anomaly_context") is None
+        ):
+            return
+        if not self._config.webhook_url:
+            return await asyncio.to_thread(self.check, **kwargs)
+        try:
+            payload, body, headers = self._prepare_webhook(**kwargs)
+            async with (
+                asyncio.timeout(self._config.webhook_timeout_seconds),
+                httpx.AsyncClient(trust_env=False) as client,
+            ):
+                response = await client.post(
+                    self._config.webhook_url,
+                    content=body,
+                    headers=headers,
+                    timeout=self._config.webhook_timeout_seconds,
+                )
+                response.raise_for_status()
+                decision = self._verify(payload, response.content, response.headers)
+        except (TimeoutError, httpx.TimeoutException):
+            decision = "timeout"
+        except (
+            httpx.HTTPError,
+            httpx.InvalidURL,
+            http.client.HTTPException,
+            ValueError,
+            OSError,
+            TypeError,
+            RecursionError,
+            OverflowError,
+        ):
+            decision = "error"
+        if decision != "approve":
+            raise ApprovalDeniedError(
+                "hitl",
+                kwargs["tool_name"],
+                "webhook_denied" if decision == "deny" else "webhook_unavailable",
+                timed_out=decision == "timeout",
+            )
 
     def _read_with_timeout(self) -> str | None:
         """Read a line from stdin, respecting the configured timeout.
@@ -260,36 +352,15 @@ class HITLGate:
         If timeout_seconds is None, blocks indefinitely via input().
 
         Primary path: select.select() for real tty environments.
-        Fallback: threading.Timer for CI/pipe environments where select.select
-        may raise ValueError (non-file-descriptor stdin).
+        Timed prompts on non-tty input deny immediately.
         """
-        if self._config.timeout_seconds is None:
-            return input("").strip()
-
         try:
-            ready, _, _ = select.select(
-                [sys.stdin], [], [], self._config.timeout_seconds
-            )
-            if ready:
-                return sys.stdin.readline().strip()
-            return None  # timeout
-        except (ValueError, OSError):
-            # Fallback for CI/pipe environments: use threading.Timer
-            result: list[str | None] = [None]
-            timed_out = threading.Event()
-
-            def _timeout_handler() -> None:
-                timed_out.set()
-
-            timer = threading.Timer(self._config.timeout_seconds, _timeout_handler)
-            timer.start()
-            try:
-                line = input("").strip()
-                if not timed_out.is_set():
-                    result[0] = line
-            except EOFError:
-                pass
-            finally:
-                timer.cancel()
-
-            return result[0]
+            seconds = self._config.timeout_seconds
+            if seconds is None:
+                return input("").strip()
+            if not sys.stdin.isatty():
+                return None
+            ready, _, _ = select.select([sys.stdin], [], [], seconds)
+            return sys.stdin.readline().strip() if ready else None
+        except (EOFError, ValueError, OSError):
+            return None

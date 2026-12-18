@@ -8,4 +8,4 @@ data_access: []
 egress_allowlist: []
 timeout_s: 30.0
 idempotent: true
-content_hash: "sha256:79c1437c40227a59d14581ba7c1f3dfc5a7979e95a18c6d5902d739503066cfc"
+content_hash: "sha256:733aed9aff62752a39dc30700f43f82b29709fcc17cc41b7c05b1b22e88170f0"

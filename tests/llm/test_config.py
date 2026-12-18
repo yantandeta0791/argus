@@ -46,11 +46,11 @@ def test_load_config_defaults_without_optional_keys(tmp_path):
 # --- POLC-01: RBAC config loader tests ---
 
 
-def test_load_rbac_config_returns_none_when_no_rbac_section():
+def test_load_rbac_config_denies_when_no_rbac_section():
     from argus.llm.config import load_rbac_config
 
     result = load_rbac_config({})
-    assert result is None
+    assert not result.permissive
 
 
 def test_load_rbac_config_allow_list_produces_policy_rules():
@@ -193,7 +193,7 @@ def test_config_validation_error_on_invalid_regex():
     from argus.security.exceptions import ConfigValidationError
 
     raw = {"secrets": {"patterns": ["[invalid"]}}
-    with pytest.raises(ConfigValidationError, match=r"\[invalid"):
+    with pytest.raises(ConfigValidationError, match="Invalid regex"):
         load_secrets_config(raw)
 
 
@@ -220,19 +220,19 @@ def test_load_gateway_config_returns_gateway_config():
     result = load_gateway_config(raw)
     assert isinstance(result, GatewayConfig)
     assert result.permissions is not None
-    assert result.prompt_shield_patterns == ["MY_SECRET_[A-Z]+"]
+    assert result.secret_patterns == ["MY_SECRET_[A-Z]+"]
     assert result.egress_allowlist == ["api.example.com"]
     assert result.hitl is not None
 
 
-def test_load_gateway_config_permissive_without_rbac():
+def test_load_gateway_config_deny_without_rbac():
     from argus.llm.config import load_gateway_config
     from argus.security.gateway import GatewayConfig
 
     raw = {"secrets": {"patterns": []}}
     result = load_gateway_config(raw)
     assert isinstance(result, GatewayConfig)
-    assert result.permissions is None
+    assert not result.permissions.permissive
 
 
 def test_load_gateway_config_empty_raw():
@@ -241,7 +241,7 @@ def test_load_gateway_config_empty_raw():
 
     result = load_gateway_config({})
     assert isinstance(result, GatewayConfig)
-    assert result.permissions is None
+    assert not result.permissions.permissive
     assert result.prompt_shield_patterns == []
     assert result.egress_allowlist == []
     assert result.hitl is None
@@ -312,6 +312,7 @@ def test_load_gateway_config_with_otel_builds_emitter():
     (c) SecurityGateway does not accept security_otel parameter yet
     """
     from unittest.mock import MagicMock
+
     from argus.llm.config import load_gateway_config
     from argus.observability.otel import build_security_otel_emitter
     from argus.security.gateway import SecurityGateway

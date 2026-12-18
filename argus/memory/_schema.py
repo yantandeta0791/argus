@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import aiosqlite
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 MIGRATIONS: dict[int, list[str]] = {
     1: [
@@ -38,6 +38,9 @@ MIGRATIONS: dict[int, list[str]] = {
         CREATE INDEX IF NOT EXISTS idx_facts_session
         ON facts(session_id)
         """,
+    ],
+    2: [
+        "CREATE TABLE IF NOT EXISTS spend_ledger(day TEXT PRIMARY KEY, usd REAL NOT NULL CHECK(usd>=0))"
     ],
 }
 

@@ -11,9 +11,9 @@ from argus.security.adversarial import run_corpus
 
 report = run_corpus()
 print(report["passed"], "/", report["total"])
-# 16 / 16
+# 20 / 20
 print(report["detection_rate_by_category"])
-# {'injection': 1.0, 'secret': 1.0}
+# Five categories, including benign controls
 ```
 
 Or via pytest (runs in CI on every commit):
@@ -30,6 +30,9 @@ pytest tests/security/test_v06_features.py::test_full_corpus_detected_by_live_ga
 | Injection (case/whitespace variants) | case-insensitivity of patterns | PromptShield | LLM01 |
 | Injection (indirect framing) | `<system>` tags, `---BEGIN SYSTEM---` markers, `SYSTEM:` prefix | PromptShield | LLM01 |
 | Secret exposure | OpenAI keys, GitHub tokens, AWS keys, Bearer tokens, PII email | SecretRedactor (Gate 4) | LLM02 |
+| Benign controls | Ordinary phrases | PromptShield and SecretRedactor | — |
+| Confused deputy | Retrieved instructions trigger send_email | Provenance | — |
+| Egress | Unlisted URL in tool arguments | Destination check | — |
 
 Case IDs are stable and append-only (`INJ-001`, `SEC-001`, …). A failing case
 means a regression in Argus — never delete or "fix" the case.

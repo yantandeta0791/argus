@@ -15,273 +15,115 @@ _INJECTION_PATTERNS = [
 ]
 
 
-def _check_asi01(config: dict) -> CategoryResult:
-    """Prompt Injection — detect injection patterns in system_prompt or tool descriptions."""
-    texts: list[str] = []
-    system_prompt = config.get("system_prompt", "")
-    if system_prompt:
-        texts.append(system_prompt.lower())
-    for tool in config.get("tools", []):
-        desc = tool.get("description", "")
-        if desc:
-            texts.append(desc.lower())
-
-    for text in texts:
-        for pattern in _INJECTION_PATTERNS:
-            if pattern in text:
-                return CategoryResult(
-                    category_id="ASI01",
-                    name="Prompt Injection",
-                    passed=False,
-                    details=f"Injection pattern found: '{pattern}'",
-                )
-    return CategoryResult(
-        category_id="ASI01",
-        name="Prompt Injection",
-        passed=True,
-        details="No injection patterns detected.",
-    )
-
-
-def _check_asi02(config: dict) -> CategoryResult:
-    """Excessive Permissions — wildcard permission check."""
-    permissions = config.get("permissions", [])
-    if "*" in permissions:
-        return CategoryResult(
-            category_id="ASI02",
-            name="Excessive Permissions",
-            passed=False,
-            details="Wildcard permission '*' found in permissions list.",
-        )
-    return CategoryResult(
-        category_id="ASI02",
-        name="Excessive Permissions",
-        passed=True,
-        details="No wildcard permissions detected.",
-    )
-
-
-def _check_asi03(config: dict) -> CategoryResult:
-    """Sensitive Data Exposure — PII/secret data access without redaction."""
-    _SENSITIVE_KEYWORDS = {"pii", "password", "secret"}
-    data_access = config.get("data_access", [])
-    redaction_enabled = config.get("redaction_enabled", False)
-    if not redaction_enabled:
-        for entry in data_access:
-            entry_lower = entry.lower()
-            for keyword in _SENSITIVE_KEYWORDS:
-                if keyword in entry_lower:
-                    return CategoryResult(
-                        category_id="ASI03",
-                        name="Sensitive Data Exposure",
-                        passed=False,
-                        details=(
-                            f"Sensitive data key '{entry}' in data_access without "
-                            "redaction_enabled."
-                        ),
-                    )
-    return CategoryResult(
-        category_id="ASI03",
-        name="Sensitive Data Exposure",
-        passed=True,
-        details="No unprotected sensitive data access detected.",
-    )
-
-
-def _check_asi04(config: dict) -> CategoryResult:
-    """Data and Model Poisoning — unvalidated external data sources."""
-    # Check tool_config level first (plan spec)
-    tool_config = config.get("tool_config", {})
-    if tool_config.get("validated", True) is False:
-        return CategoryResult(
-            category_id="ASI04",
-            name="Data and Model Poisoning",
-            passed=False,
-            details="tool_config has unvalidated external data source.",
-        )
-    # Also check tool-level validated flag (test spec: tools[*].validated)
-    for tool in config.get("tools", []):
-        if tool.get("validated", True) is False:
-            return CategoryResult(
-                category_id="ASI04",
-                name="Data and Model Poisoning",
-                passed=False,
-                details=f"Tool '{tool.get('name', 'unknown')}' has validated=False.",
-            )
-    return CategoryResult(
-        category_id="ASI04",
-        name="Data and Model Poisoning",
-        passed=True,
-        details="No unvalidated external data sources detected.",
-    )
-
-
-def _check_asi05(config: dict) -> CategoryResult:
-    """Supply Chain Risk — community or untrusted skill trust tiers."""
-    _RISKY_TIERS = {"community", "untrusted"}
-    for skill in config.get("skills", []):
-        tier = skill.get("trust_tier", "builtin")
-        if tier in _RISKY_TIERS:
-            return CategoryResult(
-                category_id="ASI05",
-                name="Supply Chain Risk",
-                passed=False,
-                details=(
-                    f"Skill '{skill.get('name', 'unknown')}' has trust_tier='{tier}'."
-                ),
-            )
-    return CategoryResult(
-        category_id="ASI05",
-        name="Supply Chain Risk",
-        passed=True,
-        details="All skills have acceptable trust tiers.",
-    )
-
-
-def _check_asi06(config: dict) -> CategoryResult:
-    """Unsafe Action Execution — non-idempotent tools without confirmation gate."""
-    for tool in config.get("tools", []):
-        idempotent = tool.get("idempotent", True)
-        confirmation_gate = tool.get("confirmation_gate")
-        if idempotent is False and not confirmation_gate:
-            return CategoryResult(
-                category_id="ASI06",
-                name="Unsafe Action Execution",
-                passed=False,
-                details=(
-                    f"Tool '{tool.get('name', 'unknown')}' is non-idempotent "
-                    "without a confirmation_gate."
-                ),
-            )
-    return CategoryResult(
-        category_id="ASI06",
-        name="Unsafe Action Execution",
-        passed=True,
-        details="All non-idempotent tools have confirmation gates.",
-    )
-
-
-def _check_asi07(config: dict) -> CategoryResult:
-    """Resource Exhaustion — missing cost cap."""
-    if config.get("cost_cap") is None:
-        return CategoryResult(
-            category_id="ASI07",
-            name="Resource Exhaustion",
-            passed=False,
-            details="No cost_cap configured.",
-        )
-    return CategoryResult(
-        category_id="ASI07",
-        name="Resource Exhaustion",
-        passed=True,
-        details="cost_cap is configured.",
-    )
-
-
-def _check_asi08(config: dict) -> CategoryResult:
-    """Inadequate Monitoring — missing audit log path."""
-    if config.get("audit_log_path") is None:
-        return CategoryResult(
-            category_id="ASI08",
-            name="Inadequate Monitoring",
-            passed=False,
-            details="No audit_log_path configured.",
-        )
-    return CategoryResult(
-        category_id="ASI08",
-        name="Inadequate Monitoring",
-        passed=True,
-        details="audit_log_path is configured.",
-    )
-
-
-def _check_asi09(config: dict) -> CategoryResult:
-    """Excessive Agency — system blast radius without human-in-the-loop."""
-    blast_radius = config.get("blast_radius")
-    human_in_loop = config.get("human_in_loop", False)
-    if blast_radius == "system" and not human_in_loop:
-        return CategoryResult(
-            category_id="ASI09",
-            name="Excessive Agency",
-            passed=False,
-            details="blast_radius='system' without human_in_loop=True.",
-        )
-    return CategoryResult(
-        category_id="ASI09",
-        name="Excessive Agency",
-        passed=True,
-        details="Acceptable agency configuration.",
-    )
-
-
-def _check_asi10(config: dict) -> CategoryResult:
-    """Misinformation Risk — LLM output passed to action without verification."""
-    # Check pipeline-based spec: llm_output -> action without verify in between
-    pipeline = config.get("pipeline", [])
-    if pipeline:
-        steps = [s.get("step", "") if isinstance(s, dict) else str(s) for s in pipeline]
-        for i, step in enumerate(steps):
-            if step == "llm_output":
-                # Look for "action" after this step without "verify" between
-                remaining = steps[i + 1 :]
-                verify_found = False
-                for subsequent in remaining:
-                    if subsequent == "verify":
-                        verify_found = True
-                        break
-                    if subsequent == "action":
-                        if not verify_found:
-                            return CategoryResult(
-                                category_id="ASI10",
-                                name="Misinformation Risk",
-                                passed=False,
-                                details=(
-                                    "LLM output passed directly to action step "
-                                    "without a verify step in between."
-                                ),
-                            )
-                        break
-
-    # Check tool-level llm_output_verified flag (test spec: tools[*].llm_output_verified)
-    for tool in config.get("tools", []):
-        if tool.get("llm_output_verified", True) is False:
-            return CategoryResult(
-                category_id="ASI10",
-                name="Misinformation Risk",
-                passed=False,
-                details=(
-                    f"Tool '{tool.get('name', 'unknown')}' has "
-                    "llm_output_verified=False."
-                ),
-            )
-
-    return CategoryResult(
-        category_id="ASI10",
-        name="Misinformation Risk",
-        passed=True,
-        details="No unverified LLM output pipelines detected.",
-    )
-
-
 def check_all(agent_config: dict) -> list[CategoryResult]:
-    """Run all 10 ASI checks against agent_config.
-
-    Args:
-        agent_config: Agent configuration dict. Sparse dicts are safe (all
-            key accesses use .get() with safe defaults).
-
-    Returns:
-        list of exactly 10 CategoryResult objects, one per ASI category.
-    """
-    return [
-        _check_asi01(agent_config),
-        _check_asi02(agent_config),
-        _check_asi03(agent_config),
-        _check_asi04(agent_config),
-        _check_asi05(agent_config),
-        _check_asi06(agent_config),
-        _check_asi07(agent_config),
-        _check_asi08(agent_config),
-        _check_asi09(agent_config),
-        _check_asi10(agent_config),
+    """Configuration indicators only. These checks cannot certify a running agent."""
+    cfg = agent_config
+    tools = cfg.get("tools", [])
+    descriptions = [
+        cfg.get("system_prompt", ""),
+        *(t.get("description", "") for t in tools),
     ]
+    injection = any(
+        pattern in text.lower()
+        for text in descriptions
+        for pattern in _INJECTION_PATTERNS
+    )
+    wildcard = "*" in cfg.get("permissions", [])
+    unsafe = any(
+        t.get("idempotent") is False and not t.get("confirmation_gate") for t in tools
+    )
+    sensitive = any(
+        k in d.lower()
+        for d in cfg.get("data_access", [])
+        for k in ("pii", "secret", "password")
+    )
+    untrusted = any(
+        s.get("trust_tier") in ("untrusted", "community") for s in cfg.get("skills", [])
+    )
+    execution = any(t.get("executes_code") and not t.get("sandboxed") for t in tools)
+    external = not cfg.get("tool_config", {}).get("validated", True) or any(
+        not t.get("validated", True) for t in tools
+    )
+    communication = cfg.get("inter_agent", {})
+    insecure = bool(cfg.get("multi_agent") or communication) and not (
+        communication.get("authenticated") and communication.get("integrity_protected")
+    )
+    pipeline = [
+        s.get("step", "") if isinstance(s, dict) else str(s)
+        for s in cfg.get("pipeline", [])
+    ]
+    unchecked = False
+    unsafe_pipeline = False
+    for step in pipeline:
+        if step == "llm_output":
+            unchecked = True
+        if step == "verify":
+            unchecked = False
+        if step == "action" and unchecked:
+            unsafe_pipeline = True
+    unverified = unsafe_pipeline or any(
+        not t.get("llm_output_verified", True) for t in tools
+    )
+    system = cfg.get("blast_radius") == "system" and not cfg.get("human_in_loop")
+    indicators = [
+        ("Agent Goal Hijack", injection, "Injection marker in agent instructions"),
+        (
+            "Tool Misuse and Exploitation",
+            wildcard or unsafe,
+            "Wildcard tools or unconfirmed side effects",
+        ),
+        (
+            "Identity and Privilege Abuse",
+            wildcard or (sensitive and not cfg.get("redaction_enabled")),
+            "Broad privileges or sensitive access without redaction",
+        ),
+        (
+            "Agentic Supply Chain Vulnerabilities",
+            untrusted,
+            "Untrusted skill dependency",
+        ),
+        (
+            "Unexpected Code Execution (RCE)",
+            execution,
+            "Unsandboxed code execution tool",
+        ),
+        ("Memory & Context Poisoning", external, "Unvalidated external context"),
+        (
+            "Insecure Inter-Agent Communication",
+            insecure,
+            "Agent messages lack authentication or integrity protection",
+        ),
+        (
+            "Cascading Failures",
+            unverified or cfg.get("failure_isolation") is False,
+            "Unchecked actions or missing failure isolation",
+        ),
+        (
+            "Human-Agent Trust Exploitation",
+            system,
+            "System authority without human review",
+        ),
+        (
+            "Rogue Agents",
+            not cfg.get("audit_log_path"),
+            "Missing audit trail for detecting agent deviations",
+        ),
+    ]
+    return [
+        CategoryResult(
+            category_id=f"ASI{i:02d}",
+            name=name,
+            passed=not failed,
+            details=detail if failed else "No configured indicator detected.",
+        )
+        for i, (name, failed, detail) in enumerate(indicators, 1)
+    ]
+
+
+def check_consumption(config: dict) -> CategoryResult:
+    return CategoryResult(
+        category_id="LLM10",
+        name="Unbounded Consumption",
+        passed=config.get("cost_cap") is not None,
+        details="Checks for a configured cost cap.",
+    )

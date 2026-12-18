@@ -94,3 +94,18 @@ async def test_per_task_override_supersedes_state(mock_litellm_response, sample_
         await router(ctx)
         # task override "summarize" -> haiku, not opus
         assert "claude-haiku-3-5" in str(mock_call.call_args)
+
+
+async def test_missing_provider_cost(mock_litellm_response, sample_config):
+    from argus.llm.router import LLMRouter
+    from argus.llm.tracker import SpendTracker
+
+    tracker = SpendTracker(sample_config.spend)
+    mock_litellm_response._hidden_params = {"response_cost": None}
+    with patch(
+        "litellm.acompletion",
+        new_callable=AsyncMock,
+        return_value=mock_litellm_response,
+    ):
+        await LLMRouter(sample_config, tracker)(RunContext("t1", {}))
+    assert tracker.entries()[0].cost_usd == 0

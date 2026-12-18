@@ -13,11 +13,12 @@ Phase 5 additions (HITL sequencing):
     collection failure until plan 05-02 implements them.
 """
 
-import pytest
 from unittest.mock import MagicMock, patch
 
-from argus.security.hitl import HITLConfig
+import pytest
+
 from argus.security.exceptions import ApprovalDeniedError
+from argus.security.hitl import HITLConfig
 
 
 def _assert_audit_carries_identity(
@@ -37,11 +38,13 @@ def _assert_audit_carries_identity(
 
 def test_gateway_smoke_clean_path():
     """Permissive config + mock audit, clean input/output — no exceptions."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
-    config = GatewayConfig()  # all defaults → permissive
+    config = GatewayConfig(
+        policy_mode="permissive",
+    )
 
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
@@ -62,16 +65,20 @@ def test_gateway_smoke_clean_path():
 
 def test_gateway_pre_tool_call_sends_audit_event():
     """pre_tool_call sends an audit event with event_type='tool_call_pre'."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
-    config = GatewayConfig()
+    config = GatewayConfig(
+        policy_mode="permissive",
+    )
 
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
     gateway.pre_tool_call("analyst", "read_file", {})
 
-    mock_audit.send.assert_called_once()
+    assert (
+        len({c.args[0]["invocation_id"] for c in mock_audit.send.call_args_list}) == 1
+    )
     sent_event = mock_audit.send.call_args[0][0]
     assert sent_event["event_type"] == "tool_call_pre"
     assert sent_event["agent_role"] == "analyst"
@@ -80,16 +87,20 @@ def test_gateway_pre_tool_call_sends_audit_event():
 
 def test_gateway_post_tool_call_sends_audit_event():
     """post_tool_call sends an audit event with event_type='tool_call_post'."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
-    config = GatewayConfig()
+    config = GatewayConfig(
+        policy_mode="permissive",
+    )
 
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
     gateway.post_tool_call("Hello world.")
 
-    mock_audit.send.assert_called_once()
+    assert (
+        len({c.args[0]["invocation_id"] for c in mock_audit.send.call_args_list}) == 1
+    )
     sent_event = mock_audit.send.call_args[0][0]
     assert sent_event["event_type"] == "tool_call_post"
     assert "output_length" in sent_event
@@ -97,9 +108,9 @@ def test_gateway_post_tool_call_sends_audit_event():
 
 def test_gateway_permission_denied_raises():
     """A denied tool call raises PermissionDeniedError through SecurityGateway."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
     from argus.security.exceptions import PermissionDeniedError
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
     # Policy: analyst may only call read_file, not write_file
@@ -119,12 +130,14 @@ def test_gateway_permission_denied_raises():
 
 def test_gateway_injection_detected_raises():
     """A tool output with injection raises InjectionDetectedError through SecurityGateway."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
     from argus.security.exceptions import InjectionDetectedError
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
-    config = GatewayConfig()
+    config = GatewayConfig(
+        policy_mode="permissive",
+    )
 
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
@@ -136,11 +149,13 @@ def test_gateway_injection_detected_raises():
 
 def test_gateway_secret_in_output_is_redacted_not_raised():
     """A tool output containing a secret returns redacted text (no exception — soft block)."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
-    config = GatewayConfig()
+    config = GatewayConfig(
+        policy_mode="permissive",
+    )
 
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
@@ -159,9 +174,9 @@ def test_gateway_secret_in_output_is_redacted_not_raised():
 
 def test_gateway_gate_order_permission_before_audit_in_pre():
     """Gate order: permission must be checked BEFORE audit send in pre_tool_call."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
     from argus.security.exceptions import PermissionDeniedError
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
     # Restrictive policy — will deny write_file
@@ -180,17 +195,19 @@ def test_gateway_gate_order_permission_before_audit_in_pre():
 
     # Permission denial produces a normalized policy decision but no tool-call audit event.
     sent_events = [call.args[0] for call in mock_audit.send.call_args_list]
-    assert [event["event_type"] for event in sent_events] == ["policy_decision"]
-    assert sent_events[0]["outcome"] == "block"
+    assert [event["event_type"] for event in sent_events] == ["policy_decision"] * 3
+    assert sent_events[-1]["outcome"] == "block"
 
 
 def test_gateway_security_events_property():
     """gateway.security_events returns list of SecurityEvent (starts empty)."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
-    config = GatewayConfig()
+    config = GatewayConfig(
+        policy_mode="permissive",
+    )
 
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
@@ -201,9 +218,9 @@ def test_gateway_security_events_property():
 
 def test_gateway_egress_event_emitted_for_violation():
     """When skill_manifest has unlisted egress host, a SecurityEvent is accumulated."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
     from argus.security.events import SecurityEvent
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
     # allowlist permits api.example.com; evil.com is NOT listed
@@ -228,10 +245,11 @@ def test_gateway_egress_event_emitted_for_violation():
 
 
 def test_gateway_config_dataclass_defaults():
-    """GatewayConfig has safe permissive defaults — all None/empty."""
+    """GatewayConfig has no implicit grants."""
     from argus.security.gateway import GatewayConfig
 
     config = GatewayConfig()
+    assert config.policy_mode == "enforce"
     assert config.permissions is None
     assert config.prompt_shield_patterns == []
     assert config.egress_allowlist == []
@@ -248,15 +266,15 @@ def test_gateway_hitl_called_after_permission_before_audit():
     Gate order in pre_tool_call must be: permission -> HITL -> audit.
     Verified by asserting HITLGate.check() is called and audit.send follows it.
     """
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
     hitl_config = HITLConfig(
         require_approval={"delete_file": True},
         timeout_seconds=None,
     )
-    config = GatewayConfig(hitl=hitl_config)
+    config = GatewayConfig(policy_mode="permissive", hitl=hitl_config)
 
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
@@ -265,13 +283,15 @@ def test_gateway_hitl_called_after_permission_before_audit():
     with patch("argus.security.gateway.HITLGate") as MockHITLGate:
         mock_gate_instance = MockHITLGate.return_value
         mock_gate_instance.check.side_effect = lambda **kw: call_order.append("hitl")
-        mock_audit.send.side_effect = lambda *a, **kw: call_order.append("audit")
+        mock_audit.send.side_effect = lambda event: call_order.append(
+            event["event_type"]
+        )
 
         gateway.pre_tool_call("analyst", "delete_file", {"path": "/tmp/x"})
 
     assert "hitl" in call_order
-    assert "audit" in call_order
-    assert call_order.index("hitl") < call_order.index("audit"), (
+    assert "tool_call_pre" in call_order
+    assert call_order.index("hitl") < call_order.index("tool_call_pre"), (
         "HITL gate must fire before audit send"
     )
 
@@ -283,15 +303,15 @@ def test_gateway_approval_denied_propagates_audit_not_called():
     The ApprovalDeniedError must still propagate out of pre_tool_call.
     A tool_call_pre event must NOT be sent (the tool never executes).
     """
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
     hitl_config = HITLConfig(
         require_approval={"delete_file": True},
         timeout_seconds=None,
     )
-    config = GatewayConfig(hitl=hitl_config)
+    config = GatewayConfig(policy_mode="permissive", hitl=hitl_config)
 
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
@@ -305,7 +325,9 @@ def test_gateway_approval_denied_propagates_audit_not_called():
             gateway.pre_tool_call("analyst", "delete_file", {"path": "/tmp/x"})
 
     # Audit must record the denial as a hitl_decision event
-    mock_audit.send.assert_called_once()
+    assert (
+        len({c.args[0]["invocation_id"] for c in mock_audit.send.call_args_list}) == 1
+    )
     sent = mock_audit.send.call_args[0][0]
     assert sent["event_type"] == "hitl_decision"
     assert sent["approved"] is False
@@ -321,11 +343,13 @@ def test_gateway_no_hitl_config_skips_hitl_gate():
     Existing behavior (no hitl config) must be unchanged. The HITLGate class
     must never be instantiated when config.hitl is None.
     """
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
-    config = GatewayConfig()  # hitl=None by default
+    config = GatewayConfig(
+        policy_mode="permissive",
+    )  # hitl=None by default
 
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
@@ -342,15 +366,15 @@ def test_gateway_audit_receives_hitl_decision_event():
     After HITLGate.check() returns (approval), an audit event with
     event_type='hitl_decision' must be sent so the decision is traceable.
     """
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
     hitl_config = HITLConfig(
         require_approval={"delete_file": True},
         timeout_seconds=None,
     )
-    config = GatewayConfig(hitl=hitl_config)
+    config = GatewayConfig(policy_mode="permissive", hitl=hitl_config)
 
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
@@ -381,9 +405,9 @@ def test_gateway_emits_violation_on_permission_block():
 
     RED: SecurityGateway does not yet accept a security_otel parameter.
     """
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
     from argus.security.exceptions import PermissionDeniedError
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
     mock_otel = MagicMock()
@@ -422,8 +446,8 @@ def test_gateway_emits_violation_on_permission_block():
 def test_gate05_explicit_caller_id_resolves_role():
     """Gate 0.5: when caller_id is passed explicitly and is in AgentRegistry,
     agent_role is resolved from the registry and used for permission check."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
     from argus.security.identity import AgentRegistryConfig
 
     mock_audit = MagicMock(spec=AuditLogger)
@@ -431,7 +455,7 @@ def test_gate05_explicit_caller_id_resolves_role():
         agents={"supervisor_agent": "supervisor"},
         max_delegation_depth=3,
     )
-    config = GatewayConfig(agents=registry_cfg)
+    config = GatewayConfig(policy_mode="permissive", agents=registry_cfg)
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
     # Call with explicit caller_id — role should be resolved from registry
@@ -453,11 +477,13 @@ def test_gate05_explicit_caller_id_resolves_role():
 def test_gate05_no_caller_id_backward_compat():
     """Gate 0.5: pre_tool_call(agent_role, tool_name, tool_input) still works
     without caller_id/hop_depth (backward compatibility)."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
-    config = GatewayConfig()
+    config = GatewayConfig(
+        policy_mode="permissive",
+    )
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
     result = gateway.pre_tool_call("analyst", "read_file", {"path": "/tmp/x"})
@@ -470,17 +496,17 @@ def test_gate05_no_caller_id_backward_compat():
 
 def test_gate05_delegation_depth_exceeded_raises():
     """Gate 0.5: when hop_depth exceeds max_delegation_depth, DelegationDepthError is raised."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
-    from argus.security.identity import AgentRegistryConfig
     from argus.security.exceptions import DelegationDepthError
+    from argus.security.gateway import GatewayConfig, SecurityGateway
+    from argus.security.identity import AgentRegistryConfig
 
     mock_audit = MagicMock(spec=AuditLogger)
     registry_cfg = AgentRegistryConfig(
         agents={"agent_a": "worker"},
         max_delegation_depth=3,
     )
-    config = GatewayConfig(agents=registry_cfg)
+    config = GatewayConfig(policy_mode="permissive", agents=registry_cfg)
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
     with pytest.raises(DelegationDepthError):
@@ -495,8 +521,8 @@ def test_gate05_delegation_depth_exceeded_raises():
 
 def test_gate05_delegation_depth_at_max_allowed():
     """Gate 0.5: hop_depth == max_delegation_depth does NOT raise (boundary: <= is allowed)."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import GatewayConfig, SecurityGateway
     from argus.security.identity import AgentRegistryConfig
 
     mock_audit = MagicMock(spec=AuditLogger)
@@ -504,7 +530,7 @@ def test_gate05_delegation_depth_at_max_allowed():
         agents={"agent_b": "analyst"},
         max_delegation_depth=3,
     )
-    config = GatewayConfig(agents=registry_cfg)
+    config = GatewayConfig(policy_mode="permissive", agents=registry_cfg)
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
     # hop_depth=3 with max=3 should NOT raise
@@ -520,12 +546,14 @@ def test_gate05_delegation_depth_at_max_allowed():
 
 def test_gate05_contextvar_identity_resolution():
     """Gate 0.5: when no explicit caller_id is passed, reads from ContextVars."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
-    from argus.security.identity import set_caller_context, reset_caller_context
+    from argus.security.gateway import GatewayConfig, SecurityGateway
+    from argus.security.identity import reset_caller_context, set_caller_context
 
     mock_audit = MagicMock(spec=AuditLogger)
-    config = GatewayConfig()
+    config = GatewayConfig(
+        policy_mode="permissive",
+    )
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
     tokens = set_caller_context("ctx_agent", 2)
@@ -541,10 +569,10 @@ def test_gate05_contextvar_identity_resolution():
 
 def test_gate05_emit_violation_passes_identity_to_otel():
     """Gate 0.5: when DelegationDepthError is raised, OTel emitter receives caller_id and hop_depth."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
-    from argus.security.identity import AgentRegistryConfig
     from argus.security.exceptions import DelegationDepthError
+    from argus.security.gateway import GatewayConfig, SecurityGateway
+    from argus.security.identity import AgentRegistryConfig
 
     mock_audit = MagicMock(spec=AuditLogger)
     mock_otel = MagicMock()
@@ -552,7 +580,7 @@ def test_gate05_emit_violation_passes_identity_to_otel():
         agents={"rogue_agent": "worker"},
         max_delegation_depth=2,
     )
-    config = GatewayConfig(agents=registry_cfg)
+    config = GatewayConfig(policy_mode="permissive", agents=registry_cfg)
     gateway = SecurityGateway(
         config=config, audit_logger=mock_audit, security_otel=mock_otel
     )
@@ -574,12 +602,14 @@ def test_gate05_emit_violation_passes_identity_to_otel():
 
 def test_gate05_no_agents_config_no_depth_error():
     """Gate 0.5: when no agents config, default max_depth=3 still applies correctly."""
-    from argus.security.gateway import SecurityGateway, GatewayConfig
     from argus.security.audit.logger import AuditLogger
     from argus.security.exceptions import DelegationDepthError
+    from argus.security.gateway import GatewayConfig, SecurityGateway
 
     mock_audit = MagicMock(spec=AuditLogger)
-    config = GatewayConfig()  # agents=None
+    config = GatewayConfig(
+        policy_mode="permissive",
+    )  # agents=None
     gateway = SecurityGateway(config=config, audit_logger=mock_audit)
 
     # hop_depth=3 with default max=3 should NOT raise
@@ -612,21 +642,23 @@ class TestGate175FrequencyAnomaly:
     """Gate 1.75 tests: frequency anomaly detection via AnomalyDetector in pre_tool_call."""
 
     def _make_gateway(self, with_anomaly=True, with_hitl=False):
-        from argus.security.gateway import SecurityGateway, GatewayConfig
-        from argus.security.audit.logger import AuditLogger
         from argus.security.anomaly.detector import AnomalyConfig
+        from argus.security.audit.logger import AuditLogger
+        from argus.security.gateway import GatewayConfig, SecurityGateway
 
         mock_audit = MagicMock(spec=AuditLogger)
         anomaly_cfg = AnomalyConfig() if with_anomaly else None
         hitl_cfg = HITLConfig(require_approval={"search": True}) if with_hitl else None
-        config = GatewayConfig(anomaly=anomaly_cfg, hitl=hitl_cfg)
+        config = GatewayConfig(
+            policy_mode="permissive", anomaly=anomaly_cfg, hitl=hitl_cfg
+        )
         gateway = SecurityGateway(config=config, audit_logger=mock_audit)
         return gateway, mock_audit
 
     def test_gate175_block_raises_anomaly_blocked_error(self):
         """Gate 1.75: when AnomalyDetector returns BLOCK, pre_tool_call raises AnomalyBlockedError."""
-        from argus.security.exceptions import AnomalyBlockedError
         from argus.security.anomaly.detector import AnomalyResult, ResponseLevel
+        from argus.security.exceptions import AnomalyBlockedError
 
         gateway, _ = self._make_gateway()
 
@@ -641,8 +673,8 @@ class TestGate175FrequencyAnomaly:
 
     def test_gate175_block_sends_audit_event(self):
         """Gate 1.75: BLOCK sends audit event with metric_type, z_score, baseline, observed."""
-        from argus.security.exceptions import AnomalyBlockedError
         from argus.security.anomaly.detector import AnomalyResult, ResponseLevel
+        from argus.security.exceptions import AnomalyBlockedError
 
         gateway, mock_audit = self._make_gateway()
 
@@ -677,16 +709,16 @@ class TestGate175FrequencyAnomaly:
 
     def test_gate175_block_emits_otel_violation(self):
         """Gate 1.75: BLOCK calls _emit_violation('anomaly', ...) with caller_id and hop_depth."""
-        from argus.security.exceptions import AnomalyBlockedError
         from argus.security.anomaly.detector import AnomalyResult, ResponseLevel
         from argus.security.audit.logger import AuditLogger
+        from argus.security.exceptions import AnomalyBlockedError
 
         mock_audit = MagicMock(spec=AuditLogger)
         mock_otel = MagicMock()
-        from argus.security.gateway import SecurityGateway, GatewayConfig
         from argus.security.anomaly.detector import AnomalyConfig
+        from argus.security.gateway import GatewayConfig, SecurityGateway
 
-        config = GatewayConfig(anomaly=AnomalyConfig())
+        config = GatewayConfig(policy_mode="permissive", anomaly=AnomalyConfig())
         gateway = SecurityGateway(
             config=config, audit_logger=mock_audit, security_otel=mock_otel
         )
@@ -824,17 +856,24 @@ class TestGate175FrequencyAnomaly:
     def test_gate175_severity_map_includes_anomaly_high(self):
         """Gate 1.75: severity_map includes 'anomaly': 'HIGH' for OTel emission."""
         from argus.security.audit.logger import AuditLogger
-        from argus.security.gateway import SecurityGateway, GatewayConfig
+        from argus.security.gateway import GatewayConfig, SecurityGateway
 
         mock_audit = MagicMock(spec=AuditLogger)
         mock_otel = MagicMock()
-        config = GatewayConfig()
+        config = GatewayConfig(
+            policy_mode="permissive",
+        )
         gateway = SecurityGateway(
             config=config, audit_logger=mock_audit, security_otel=mock_otel
         )
 
-        # Call _emit_violation with gate="anomaly" and verify severity is HIGH
-        gateway._emit_violation("anomaly", "some_tool", "analyst")
+        from argus.security.anomaly import AnomalyConfig, AnomalyDetector
+        from argus.security.exceptions import AnomalyBlockedError
+
+        gateway._anomaly_freq = AnomalyDetector(AnomalyConfig(max_calls_per_window=1))
+        gateway.pre_tool_call("analyst", "some_tool", {})
+        with pytest.raises(AnomalyBlockedError):
+            gateway.pre_tool_call("analyst", "some_tool", {})
         kw = mock_otel.emit_security_violation.call_args[1]
         assert kw["severity"] == "HIGH"
 
@@ -848,14 +887,16 @@ class TestGate55EgressAnomaly:
     """Gate 5.5 tests: egress volume anomaly detection in post_tool_call."""
 
     def _make_gateway(self, with_anomaly=True, with_hitl=False):
-        from argus.security.gateway import SecurityGateway, GatewayConfig
-        from argus.security.audit.logger import AuditLogger
         from argus.security.anomaly.detector import AnomalyConfig
+        from argus.security.audit.logger import AuditLogger
+        from argus.security.gateway import GatewayConfig, SecurityGateway
 
         mock_audit = MagicMock(spec=AuditLogger)
         anomaly_cfg = AnomalyConfig() if with_anomaly else None
         hitl_cfg = HITLConfig(require_approval={}) if with_hitl else None
-        config = GatewayConfig(anomaly=anomaly_cfg, hitl=hitl_cfg)
+        config = GatewayConfig(
+            policy_mode="permissive", anomaly=anomaly_cfg, hitl=hitl_cfg
+        )
         gateway = SecurityGateway(config=config, audit_logger=mock_audit)
         return gateway, mock_audit
 
@@ -878,7 +919,7 @@ class TestGate55EgressAnomaly:
     def test_gate55_block_sends_audit_event(self):
         """Gate 5.5: BLOCK sends audit event with metric_type='egress', z_score, baseline, observed."""
         from argus.security.anomaly.detector import AnomalyResult, ResponseLevel
-        from argus.security.identity import set_caller_context, reset_caller_context
+        from argus.security.identity import reset_caller_context, set_caller_context
 
         gateway, mock_audit = self._make_gateway()
 
@@ -910,14 +951,17 @@ class TestGate55EgressAnomaly:
 
     def test_gate55_block_emits_otel_violation(self):
         """Gate 5.5: egress BLOCK calls _emit_violation('anomaly', ...)."""
-        from argus.security.anomaly.detector import AnomalyResult, ResponseLevel
+        from argus.security.anomaly.detector import (
+            AnomalyConfig,
+            AnomalyResult,
+            ResponseLevel,
+        )
         from argus.security.audit.logger import AuditLogger
-        from argus.security.gateway import SecurityGateway, GatewayConfig
-        from argus.security.anomaly.detector import AnomalyConfig
+        from argus.security.gateway import GatewayConfig, SecurityGateway
 
         mock_audit = MagicMock(spec=AuditLogger)
         mock_otel = MagicMock()
-        config = GatewayConfig(anomaly=AnomalyConfig())
+        config = GatewayConfig(policy_mode="permissive", anomaly=AnomalyConfig())
         gateway = SecurityGateway(
             config=config, audit_logger=mock_audit, security_otel=mock_otel
         )
@@ -967,7 +1011,7 @@ class TestGate55EgressAnomaly:
     def test_gate55_escalate_denied_by_hitl_sends_audit_event(self):
         """Gate 5.5: ESCALATE + ApprovalDeniedError sends anomaly_blocked with denied_by='hitl' (gateway.py:423)."""
         from argus.security.anomaly.detector import AnomalyResult, ResponseLevel
-        from argus.security.identity import set_caller_context, reset_caller_context
+        from argus.security.identity import reset_caller_context, set_caller_context
 
         gateway, mock_audit = self._make_gateway()
 
@@ -1016,7 +1060,7 @@ class TestGate55EgressAnomaly:
             level=ResponseLevel.WARN, z_score=2.5, baseline=100.0, observed=250.0
         )
         original = "clean output data"
-        from argus.security.identity import set_caller_context, reset_caller_context
+        from argus.security.identity import reset_caller_context, set_caller_context
 
         tokens = set_caller_context("agent-x", 1)
         try:
@@ -1094,7 +1138,7 @@ class TestGate55EgressAnomaly:
     def test_gate55_egress_caller_resolution_from_contextvars(self):
         """Gate 5.5: egress caller_id resolved from ContextVars for per-agent attribution."""
         from argus.security.anomaly.detector import AnomalyResult, ResponseLevel
-        from argus.security.identity import set_caller_context, reset_caller_context
+        from argus.security.identity import reset_caller_context, set_caller_context
 
         gateway, _ = self._make_gateway()
 

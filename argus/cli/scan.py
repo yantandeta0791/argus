@@ -30,7 +30,7 @@ def scan_command(
         typer.echo(f"Error: Target not found: {target}", err=True)
         raise typer.Exit(code=2)
 
-    from argus.skills.security_audit import run as audit_run
+    from argus.cli import readonly_skill_imports
     from argus.skills.lifecycle import SkillLifecycleManager
     from argus.security.exceptions import SkillIntegrityError
     from argus.cli.output import print_violation_table
@@ -52,7 +52,10 @@ def scan_command(
         except Exception:
             pass  # malformed manifest — let audit_run report it as SA-001
 
-    report = audit_run(target)
+    with readonly_skill_imports():
+        from argus.skills.security_audit import run as audit_run
+
+        report = audit_run(target)
 
     if fmt == OutputFormat.json:
         typer.echo(json.dumps(dataclasses.asdict(report), indent=2))

@@ -21,18 +21,10 @@ Design invariants preserved:
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 from argus.engine.states import RunContext, TaskState
 from argus.engine.tools import ToolManifest, ToolRunner
-
-
-# Matches a JSON object like: {"tool": "name", "input": {...}}
-_TOOL_CALL_RE = re.compile(
-    r"\{[\s\S]*?\"tool\"\s*:\s*\"(?P<name>[^\"]+)\"[\s\S]*?\"input\"\s*:\s*(?P<input>\{.*?\})\s*\}",
-    re.DOTALL,
-)
 
 
 class ToolRegistry:
@@ -64,14 +56,21 @@ async def _call_llm(context: RunContext, llm: Any) -> str:
 
 def _parse_tool_call(response_text: str) -> tuple[str, dict] | None:
     """Extract the first tool-call request from response text, or None."""
-    match = _TOOL_CALL_RE.search(response_text)
-    if not match:
-        return None
-    try:
-        raw_input = json.loads(match.group("input"))
-    except json.JSONDecodeError:
-        return None
-    return match.group("name"), raw_input
+    decoder = json.JSONDecoder()
+    start = 0
+    while (start := response_text.find("{", start)) != -1:
+        try:
+            value, start = decoder.raw_decode(response_text, start)
+        except (ValueError, RecursionError):
+            start += 1
+            continue
+        if (
+            isinstance(value, dict)
+            and isinstance(value.get("tool"), str)
+            and isinstance(value.get("input"), dict)
+        ):
+            return value["tool"], value["input"]
+    return None
 
 
 def default_handlers(
@@ -89,6 +88,8 @@ def default_handlers(
         obs:      Optional ObservabilityManager forwarded to ToolRunner.
     """
     tools = registry if registry is not None else ToolRegistry()
+
+    runners = {}
 
     async def _run_tool_request(
         context: RunContext, response_text: str, agent_role: str = "agent"
@@ -108,7 +109,9 @@ def default_handlers(
             context.artifacts.setdefault("blocked_tools", []).append(name)
             return None
         manifest, tool_fn = entry
-        runner = ToolRunner(manifest, tool_fn, gateway, obs=obs)
+        if name not in runners:
+            runners[name] = ToolRunner(manifest, tool_fn, gateway, obs=obs)
+        runner = runners[name]
         validated = await runner.call(agent_role, raw_input)
         record = {
             "tool": name,
@@ -150,6 +153,10 @@ def default_handlers(
         context: RunContext, llm: Any, *, store: Any = None
     ) -> None:
         """Deterministic finalization — never calls the LLM (COMMIT: null contract)."""
+        if context.artifacts.get("blocked_tools") and not context.artifacts.get(
+            "tool_calls"
+        ):
+            raise ValueError("All requested tools were unavailable. No tool executed.")
         context.artifacts["committed"] = True
         context.artifacts.setdefault(
             "summary",
@@ -159,6 +166,9 @@ def default_handlers(
                 "blocked_tool_count": len(context.artifacts.get("blocked_tools", [])),
             },
         )
+
+        if store is not None:
+            await store.put("summary", context.artifacts["summary"])
 
     return {
         TaskState.PLAN: plan_handler,

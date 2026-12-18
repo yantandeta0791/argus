@@ -18,10 +18,9 @@ from unittest.mock import patch
 
 import pytest
 
-from argus.security.hitl import HITLGate, HITLConfig
-from argus.security.exceptions import ApprovalDeniedError
 from argus.llm.config import load_hitl_config
-
+from argus.security.exceptions import ApprovalDeniedError
+from argus.security.hitl import HITLConfig, HITLGate
 
 # ---------------------------------------------------------------------------
 # Helper
@@ -32,7 +31,7 @@ def _make_config(**kwargs) -> HITLConfig:
     """Construct an HITLConfig with sensible defaults for unit tests."""
     defaults = {
         "require_approval": {"delete_file": True},
-        "timeout_seconds": 30,
+        "timeout_seconds": None,
     }
     defaults.update(kwargs)
     return HITLConfig(**defaults)
@@ -193,8 +192,7 @@ def test_load_hitl_config_parses_tools():
     """HITL-01: load_hitl_config parses tools section and filters by require_approval.
 
     The function receives the result of yaml.safe_load on argus.yaml.
-    Only tools with require_approval: true appear in the returned HITLConfig.
-    Tools with require_approval: false (or absent) are omitted.
+    Explicit false overrides glob requirements. Absent keys are omitted.
     """
     raw = {
         "tools": {
@@ -211,9 +209,9 @@ def test_load_hitl_config_parses_tools():
     assert config.require_approval == {
         "delete_file": True,
         "write_file": True,
+        "read_file": False,
     }
-    # read_file has require_approval: False → excluded
-    assert "read_file" not in config.require_approval
+    assert not config.needs_approval("read_file")
     # list_dir has no key → excluded
     assert "list_dir" not in config.require_approval
 

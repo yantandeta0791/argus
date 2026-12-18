@@ -24,7 +24,9 @@ class _CaptureAudit:
 
 
 def _make_gateway(provenance_required=None) -> SecurityGateway:
-    config = GatewayConfig(provenance_required=provenance_required)
+    config = GatewayConfig(
+        policy_mode="permissive", provenance_required=provenance_required
+    )
     return SecurityGateway(config=config, audit_logger=_CaptureAudit())
 
 
@@ -45,8 +47,12 @@ def test_gate075_blocks_untrusted_provenance_on_restricted_tool():
 
 def test_gate075_allows_user_originated_on_restricted_tool():
     gw = _make_gateway({"export_data": "user_originated"})
-    # default provenance is user_originated — no context set needed
-    assert gw.pre_tool_call("agent", "export_data", {}) == {}
+    from argus.security.provenance import user_turn
+
+    with pytest.raises(ProvenanceViolationError, match="no active user_turn"):
+        gw.pre_tool_call("agent", "export_data", {})
+    with user_turn():
+        assert gw.pre_tool_call("agent", "export_data", {}) == {}
 
 
 def test_gate075_fires_before_permission_check():
@@ -190,14 +196,14 @@ def _rest_client(gateway):
     return TestClient(app)
 
 
-def test_rest_default_provenance_is_user_originated():
+def test_rest_missing_turn_is_denied():
     gw = _make_gateway({"export_data": "user_originated"})
     client = _rest_client(gw)
     resp = client.post(
         "/tool-call",
         json={"agent_role": "agent", "tool_name": "export_data", "tool_input": {}},
     )
-    assert resp.status_code == 200  # omitted field defaults to user_originated
+    assert resp.status_code == 403
 
 
 def test_rest_untrusted_provenance_blocked_at_gate075():

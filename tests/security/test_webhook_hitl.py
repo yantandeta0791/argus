@@ -29,6 +29,7 @@ def test_webhook_approve_bypasses_terminal_input(monkeypatch):
         require_approval={"deploy": True},
         webhook_url="https://approval.example.test/argus",
         webhook_secret="test-secret",
+        allow_unsigned_response=True,
     )
     captured = {}
 

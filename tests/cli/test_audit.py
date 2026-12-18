@@ -4,8 +4,9 @@ All tests are RED at collection time because argus.cli.audit does not exist yet.
 """
 
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
 from typer.testing import CliRunner
 
 # This import is intentionally at module level to force collection-time RED failure.
@@ -336,4 +337,6 @@ def test_audit_shadow_summary_renders_grouped_rollout_report(tmp_path):
     )
     assert result.exit_code == 0
     assert "Shadow policy summary" in result.output
-    assert "1 would-block decisions / 2 evaluated calls" in result.output
+    assert (
+        "1 would-block decisions / 2 decisions / 0 unique invocations" in result.output
+    )

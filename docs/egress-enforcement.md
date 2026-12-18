@@ -1,58 +1,13 @@
-# Egress Enforcement (v0.6)
-
-Argus v0.6 adds an enforcement mode to the egress allowlist. In v0.x the
-checker was log-only: out-of-allowlist hostnames produced a `SecurityEvent`
-but the call continued. That was honest but weak — a "hard control plane"
-that only wrote log lines.
-
-## Two modes
-
-| Mode | Config | Violation behavior |
-|---|---|---|
-| `log_only` (default) | `egress.enforce: false` or absent | `SecurityEvent` emitted, call continues (v0.x behavior, unchanged) |
-| `enforce` | `egress.enforce: true` | `SecurityEvent` emitted **and** `EgressViolationError` raised — the tool call fails closed |
-
-## Configuration
+# Destination checks
 
 ```yaml
 egress:
+  allowlist: ["api.example.org", "docs.example.org"]
   enforce: true
-  allowlist:
-    - api.anthropic.com
-    - api.openai.com
-    - internal-api.corp.local
 ```
 
-## What is enforced — and what is not
+A nonempty allowlist or enabled enforcement activates input inspection. The gateway traverses typed and nested arguments for URLs including HTTP(S), WS(S), FTP and scheme-relative references and recognizes hostname and URL fields such as `host`, `hostname`, `endpoint`, `url` and `uri`. It checks multiple URLs within a single value, handles camelCase and snake_case field names and normalizes internationalized names and IP literals before matching exact allowlist entries. Local file URIs are decoded for filesystem rules. Remote file authorities also receive host checks. Ports and paths do not restrict access. Enforced empty lists reject detected destinations.
 
-Enforcement is **application-level at the tool boundary**: when a skill or
-tool declares egress targets (via `skill.yaml` `egress_allowlist`) and a
-target is not on the gateway allowlist, the post-call gate raises and the
-output is discarded.
+With `enforce: false`, an unlisted destination produces a violation event and execution can proceed. With enforcement enabled, an unlisted input host raises `EgressViolationError` before execution. If a skill manifest is supplied, its declared destinations are checked after execution too.
 
-This is not network-layer isolation. A tool that ignores Argus and opens its
-own sockets is outside this control. For defense in depth:
-
-- run agents in containers with network policies (Kubernetes `NetworkPolicy`,
-  Docker `--network`), or a proxy that enforces the same allowlist
-- treat Argus egress enforcement as the policy decision point, and the
-  container/netns layer as the enforcement point
-
-The two layers should share the same allowlist source of truth (the
-`argus.yaml` `egress:` section) — generate network policy from it so drift
-is impossible.
-
-## Semantics
-
-- The violation event carries `"mode": "enforce" | "log_only"` in metadata,
-  so SIEM queries can distinguish recorded-but-allowed from blocked.
-- `EgressViolationError` propagates through `StateMachine.run()` → artifact
-  rollback, `RunResult.success=False` — identical to other hard-stop gates.
-- Allowlisted hostnames never emit events.
-
-## Migration
-
-v0.x deployments see zero behavior change (default is `log_only`). To adopt
-enforcement: set `enforce: true`, then watch `argus audit` for
-`egress` violations in `log_only` mode for a week before flipping — anything
-that fires is a tool that will start failing.
+A tool can construct destinations internally or follow redirects. DNS changes, network traffic, subprocesses and encoded destinations are outside this inspection. Enforce network restrictions with a proxy, firewall or network policy. For REST use `/authorize` before any outbound operation.

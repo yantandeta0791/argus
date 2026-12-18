@@ -18,7 +18,6 @@ from __future__ import annotations
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-
 # ---------------------------------------------------------------------------
 # Module-level ContextVars — propagate automatically through async call stacks
 # ---------------------------------------------------------------------------
@@ -29,7 +28,7 @@ _current_caller_id: ContextVar[str | None] = ContextVar(
 _current_hop_depth: ContextVar[int] = ContextVar("_current_hop_depth", default=0)
 
 
-def set_caller_context(caller_id: str, hop_depth: int) -> tuple:
+def set_caller_context(caller_id: str | None, hop_depth: int) -> tuple:
     """Set the caller identity context for the current execution context.
 
     Returns a (id_token, depth_token) tuple that can be passed to
@@ -80,10 +79,7 @@ class AgentRegistryConfig:
 class AgentRegistry:
     """Resolves caller_id to RBAC role for multi-agent enforcement.
 
-    Resolution is permissive: unknown caller_ids fall back to the
-    adapter-supplied agent_role rather than blocking. This prevents
-    legitimate single-agent calls from being rejected when no agents:
-    section is configured.
+    A configured registry is authoritative for every caller.
     """
 
     _DEFAULT_MAX_DEPTH = 3
@@ -91,20 +87,17 @@ class AgentRegistry:
     def __init__(self, config: AgentRegistryConfig | None) -> None:
         self._config = config
 
-    def resolve_role(self, caller_id: str, fallback_role: str) -> str:
-        """Resolve caller_id to its configured RBAC role.
-
-        Args:
-            caller_id: The identity of the calling agent.
-            fallback_role: Role supplied by the adapter — used when caller_id
-                           is not in the registry or no registry is configured.
-
-        Returns:
-            The registered role, or fallback_role if not found (permissive).
-        """
+    def resolve_role(self, caller_id: str | None, fallback_role: str) -> str:
+        """Use the adapter role only when there is no caller registry."""
         if self._config is None:
             return fallback_role
-        return self._config.agents.get(caller_id, fallback_role)
+        if not self._config.agents:
+            return fallback_role
+        if caller_id not in self._config.agents:
+            from argus.security.exceptions import PermissionDeniedError
+
+            raise PermissionDeniedError("identity", "unknown", "unregistered caller")
+        return self._config.agents[caller_id]
 
     @property
     def max_depth(self) -> int:

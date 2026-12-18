@@ -1,12 +1,14 @@
 """argus run — full Argus runtime execution."""
 
 from __future__ import annotations
+
 import asyncio
 import os
 from pathlib import Path
-from argus.security.audit.daemon import AuditDaemon
 
 import typer
+
+from argus.security.audit.daemon import AuditDaemon
 
 app = typer.Typer()
 
@@ -22,35 +24,57 @@ def run_command(
     ),
 ) -> None:
     """Execute an agent through the full Argus runtime."""
-    # Fail fast: no API key
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        typer.echo(
-            "Error: ANTHROPIC_API_KEY environment variable is not set.", err=True
-        )
-        raise typer.Exit(code=2)
-
-    # Fail fast: no config file
     if not config.exists():
         typer.echo(f"Error: Config file not found: {config}", err=True)
         raise typer.Exit(code=2)
 
-    asyncio.run(_run_async(config, task, trace_dir))
-
-
-async def _run_async(config: Path, task: str, trace_dir: Path) -> None:
-    """Wire and run the full Argus runtime stack."""
     import yaml
-    from argus.llm.config import load_config, load_gateway_config
-    from argus.llm.tracker import SpendTracker
-    from argus.llm.router import LLMRouter
+
+    from argus.llm.config import model_config_from_raw
+    from argus.policy.config import load_gateway_config
+    from argus.security.exceptions import ConfigValidationError
+
+    try:
+        raw = yaml.safe_load(config.read_text())
+        raw = {} if raw is None else raw
+        cfg = model_config_from_raw(raw)
+        gateway_config = load_gateway_config(raw)
+    except (yaml.YAMLError, ConfigValidationError) as exc:
+        typer.echo(
+            str(exc) if isinstance(exc, ConfigValidationError) else "Invalid YAML",
+            err=True,
+        )
+        raise typer.Exit(2)
+    for state in ("PLAN", "EXECUTE", "VERIFY", "REFLECT"):
+        model = cfg.tasks.get("cli-run") or cfg.states.get(state, cfg.default)
+        if not model:
+            continue
+        provider = (
+            model.partition("/")[0]
+            if "/" in model
+            else ("anthropic" if model.startswith("claude") else "openai")
+        )
+        if provider in {"ollama", "ollama_chat", "bedrock", "vertex_ai"}:
+            continue
+        key = provider.upper().replace("-", "_") + "_API_KEY"
+        if not os.getenv(key):
+            typer.echo(f"Missing {key}", err=True)
+            raise typer.Exit(2)
+    asyncio.run(_run_async(cfg, gateway_config, task, trace_dir))
+
+
+async def _run_async(model_config, gateway_config, task: str, trace_dir: Path) -> None:
+    """Wire and run the full Argus runtime stack."""
     from argus.engine.machine import StateMachine
     from argus.engine.states import RunContext
-    from argus.security.gateway import SecurityGateway
-    from argus.security.audit.logger import AuditLogger
-    from argus.security.redactor.redactor import SecretRedactor
-    from argus.memory.manager import MemoryManager, MemoryConfig
-    from argus.observability.manager import ObservabilityManager, ObsConfig
+    from argus.llm.router import LLMRouter
+    from argus.llm.tracker import SpendTracker
+    from argus.memory.manager import MemoryConfig, MemoryManager
+    from argus.observability.manager import ObsConfig, ObservabilityManager
     from argus.observability.otel import build_security_otel_emitter
+    from argus.security.audit.logger import AuditLogger
+    from argus.security.gateway import SecurityGateway
+    from argus.security.redactor.redactor import SecretRedactor
 
     # Create trace directory
     trace_dir.mkdir(parents=True, exist_ok=True)
@@ -64,24 +88,12 @@ async def _run_async(config: Path, task: str, trace_dir: Path) -> None:
         )
     )
 
-    # Load raw YAML once for both model config and gateway config
-    with open(config) as f:
-        raw = yaml.safe_load(f) or {}
-
-    model_config = load_config(config)
-    tracker = SpendTracker(model_config.spend)
-    router = LLMRouter(
-        config=model_config, tracker=tracker, obs=obs, redactor=SecretRedactor()
-    )
-
-    # Security gateway — real audit daemon and logger
     socket_path = str(trace_dir / "audit.sock")
     log_path = str(trace_dir / "audit.jsonl")
     daemon = AuditDaemon(socket_path=socket_path, log_path=log_path)
     daemon.start()
     try:
         audit_logger = AuditLogger(socket_path)
-        gateway_config = load_gateway_config(raw)
         security_otel = None
         if gateway_config.otel is not None:
             security_otel = build_security_otel_emitter(gateway_config.otel)
@@ -97,25 +109,60 @@ async def _run_async(config: Path, task: str, trace_dir: Path) -> None:
         await memory.connect()
 
         try:
-            from argus.engine.handlers import default_handlers
+            from pydantic import BaseModel
+
+            from argus.engine.handlers import ToolRegistry, default_handlers
+            from argus.engine.tools import ToolManifest
+
+            class WorkspaceInput(BaseModel):
+                pass
+
+            class WorkspaceOutput(BaseModel):
+                entries: list[str]
+
+            async def list_workspace(_):
+                return {
+                    "entries": sorted(
+                        p.name
+                        for p in Path.cwd().iterdir()
+                        if not p.name.startswith(".")
+                    )[:500]
+                }
+
+            registry = ToolRegistry()
+            registry.register(
+                ToolManifest("list_workspace", WorkspaceInput, WorkspaceOutput),
+                list_workspace,
+            )
+            store = memory.session("run-session")
+            tracker = SpendTracker(
+                model_config.spend, daily_spend_usd=await store.daily_spend()
+            )
+            router = LLMRouter(
+                config=model_config,
+                tracker=tracker,
+                obs=obs,
+                redactor=SecretRedactor(extra_patterns=gateway_config.secret_patterns),
+                store=store,
+            )
 
             sm = StateMachine(
                 gateway=gateway,
                 cost_hook=tracker.over_budget,
-                handlers=default_handlers(registry=None, gateway=gateway, obs=obs),
+                cost_entries=tracker.entries,
+                handlers=default_handlers(registry=registry, gateway=gateway, obs=obs),
                 llm_callable=router,
-                store=memory.session("run-session"),
+                store=store,
                 obs=obs,
             )
             ctx = RunContext(
                 task_id="cli-run",
-                task_input={"goal": task if task else "demo task"},
+                task_input={
+                    "goal": task or "demo task",
+                    "available_tool": {"tool": "list_workspace", "input": {}},
+                },
             )
             result = await sm.run(ctx)
-            result.cost_breakdown = (
-                tracker.entries()
-            )  # populate per-state cost data (OBS-03)
-            obs.on_run_complete(result)
             obs.flush()
 
             if result.success:

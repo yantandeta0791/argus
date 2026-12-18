@@ -10,16 +10,17 @@ Design:
 - Per-agent windows are completely isolated — agent-A baseline never affects agent-B
 - Window eviction uses time.monotonic() — not wall clock (monotonic is stable)
 
-Phase 10 Plan 01: Core engine. Integration into SecurityGateway gates is Plan 02.
+A hard cap can stop bursts before the statistical warmup completes.
 """
 
 from __future__ import annotations
 
 import statistics
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from enum import Enum
+from threading import Lock
 from typing import Any
 
 
@@ -47,7 +48,12 @@ class AnomalyConfig:
     )
     warn_z: float = 2.0  # z-score >= warn_z  → WARN
     escalate_z: float = 3.0  # z-score >= escalate_z → ESCALATE
-    block_z: float = 4.0  # z-score >= block_z  → BLOCK
+    block_z: float = 4.0
+    max_calls_per_window: int | None = None
+    max_callers: int = 1024
+    spike_multiplier: float = 2.0
+    min_rate_per_second: float = 6.0
+    min_egress_chars: int = 1024
 
 
 @dataclass
@@ -76,9 +82,7 @@ _ALPHA = 0.3
 class AnomalyDetector:
     """Per-agent sliding-window anomaly detector using EWMA + z-score.
 
-    Thread safety: NOT thread-safe. Each SecurityGateway instance owns exactly
-    one AnomalyDetector; single-worker enforcement required when anomaly gate
-    is enabled (documented in REST sidecar config).
+    All reads and updates are lock-protected. Workers have separate baselines.
 
     Usage:
         detector = AnomalyDetector(config=AnomalyConfig(), metric_type="frequency")
@@ -90,31 +94,50 @@ class AnomalyDetector:
     def __init__(self, config: AnomalyConfig, metric_type: str = "frequency") -> None:
         """
         config:       AnomalyConfig instance with detection thresholds.
-        metric_type:  "frequency" (calls/second) or "egress" (bytes). Stored for
-                      Plan 02 routing; detection logic is identical for both.
+        metric_type: "frequency" (calls/second) or "egress" (characters).
         """
         self._config = config
         self._metric_type = metric_type
-        # Per-agent state keyed by caller_id
+        # Rate is caller-wide. Output sizes are comparable only within a tool.
         # Each entry: {"window": deque[float], "timestamps": deque[float],
         #               "ewma": float | _NO_EWMA, "tools": deque[(tool_name, timestamp)]}
-        self._state: dict[str, dict[str, Any]] = {}
+        self._lock = Lock()
+        self._state = OrderedDict()
 
-    def _get_or_create_state(self, caller_id: str) -> dict[str, Any]:
+    def _get_or_create_state(self, caller_id: str | tuple[str, str]) -> dict[str, Any]:
         """Return the per-agent state dict, creating it if not yet seen."""
         if caller_id not in self._state:
+            if len(self._state) >= self._config.max_callers:
+                self._state.popitem(last=False)
+            capacity = max(
+                1024,
+                self._config.max_calls_per_window or 0,
+                self._config.min_observations * 2,
+            )
             self._state[caller_id] = {
-                "window": deque(),
-                "timestamps": deque(),
+                "window": deque(maxlen=capacity),
+                "timestamps": deque(maxlen=capacity),
+                "attempts": deque(maxlen=capacity),
+                "recent": deque(maxlen=capacity),
                 "ewma": _NO_EWMA,
-                "tools": deque(),
+                "tools": deque(maxlen=capacity),
             }
+        self._state.move_to_end(caller_id)
         return self._state[caller_id]
 
     def _evict_old_entries(self, state: dict[str, Any], now: float) -> None:
         """Remove observations older than window_seconds from the front of the deques."""
         cutoff = now - self._config.window_seconds
-        while state["timestamps"] and state["timestamps"][0] <= cutoff:
+        min_keep = (
+            max(2, self._config.min_observations - 1)
+            if self._metric_type == "egress"
+            else 0
+        )
+        while (
+            len(state["window"]) > min_keep
+            and state["timestamps"]
+            and state["timestamps"][0] <= cutoff
+        ):
             state["timestamps"].popleft()
             state["window"].popleft()
             # Tools deque mirrors window deque length — evict in lockstep
@@ -122,115 +145,87 @@ class AnomalyDetector:
                 state["tools"].popleft()
 
     def record_and_check(
-        self, caller_id: str, value: float, tool_name: str
+        self, caller_id: str, value: float | None, tool_name: str
     ) -> AnomalyResult:
-        """Record one observation for caller_id and return an AnomalyResult.
-
-        Steps:
-          1. Get or create per-agent state.
-          2. Evict entries older than window_seconds.
-          3. Append new observation + timestamp.
-          4. Update EWMA.
-          5. Warmup guard: if n < min_observations or n < 2, return OK.
-          6. Compute stdev; if stdev == 0, return OK (degenerate case).
-          7. Compute z_score; map to ResponseLevel via threshold comparisons.
-
-        Thresholds are applied in descending order (BLOCK > ESCALATE > WARN > OK).
-        """
-        now = time.monotonic()
-        state = self._get_or_create_state(caller_id)
-
-        # Step 2: Evict stale entries
-        self._evict_old_entries(state, now)
-
-        # Capture pre-update EWMA for z-score computation.
-        # We compare the new value against the *prior* baseline — not the one
-        # already contaminated by the spike. This ensures a large spike returns
-        # the correct BLOCK level rather than inflating its own denominator.
-        prior_ewma: float | None = None if state["ewma"] is _NO_EWMA else state["ewma"]
-
-        # Step 3: Append new observation
-        state["window"].append(value)
-        state["timestamps"].append(now)
-        state["tools"].append((tool_name, now))
-
-        # Step 4: Update EWMA (post-append — used for future baseline)
-        if state["ewma"] is _NO_EWMA:
-            state["ewma"] = value
-        else:
-            state["ewma"] = _ALPHA * value + (1 - _ALPHA) * state["ewma"]
-
-        # For AnomalyResult.baseline we expose the post-update EWMA
-        ewma: float = state["ewma"]  # type: ignore[assignment]
-
-        # Step 5: Warmup guard — need prior_ewma and at least min_observations *before*
-        # this call so stdev is meaningful
-        n = len(state["window"])
-        if prior_ewma is None or n < self._config.min_observations or n < 2:
-            return AnomalyResult(
-                level=ResponseLevel.OK,
-                z_score=0.0,
-                baseline=ewma,
-                observed=value,
+        """None samples attempts within the trailing second. Explicit values are metric samples."""
+        with self._lock:
+            now = time.monotonic()
+            volume = self._metric_type == "egress"
+            state = self._get_or_create_state(
+                (caller_id, tool_name) if volume else caller_id
             )
-
-        # Step 6: Stdev computed from the window EXCLUDING the current observation so
-        # a spike does not inflate its own denominator.
-        # Use window[-n:-1] = all entries except the last one (just appended).
-        prior_window = list(state["window"])[:-1]
-        if len(prior_window) < 2:
-            return AnomalyResult(
-                level=ResponseLevel.OK,
-                z_score=0.0,
-                baseline=ewma,
-                observed=value,
-            )
-        stdev = statistics.stdev(prior_window)
-        if stdev == 0:
-            # Perfectly stable baseline: any deviation from the prior EWMA is an anomaly.
-            # Treat as BLOCK when value != prior_ewma, OK when value == prior_ewma.
-            if value == prior_ewma:
-                return AnomalyResult(
-                    level=ResponseLevel.OK,
-                    z_score=0.0,
-                    baseline=ewma,
-                    observed=value,
-                )
-            else:
-                return AnomalyResult(
-                    level=ResponseLevel.BLOCK,
-                    z_score=float("inf"),
-                    baseline=ewma,
-                    observed=value,
-                )
-
-        # Step 7: z-score using the pre-update EWMA as the baseline
-        z_score = (value - prior_ewma) / stdev
-
-        cfg = self._config
-        if z_score >= cfg.block_z:
-            level = ResponseLevel.BLOCK
-        elif z_score >= cfg.escalate_z:
-            level = ResponseLevel.ESCALATE
-        elif z_score >= cfg.warn_z:
-            level = ResponseLevel.WARN
-        else:
+            self._evict_old_entries(state, now)
+            timestamps = state["timestamps"]
+            cfg = self._config
+            sampled = value is None
+            if sampled:
+                attempts = state["attempts"]
+                while attempts and attempts[0] <= now - cfg.window_seconds:
+                    attempts.popleft()
+                count = len(attempts) + 1
+                if cfg.max_calls_per_window and count > cfg.max_calls_per_window:
+                    return AnomalyResult(
+                        ResponseLevel.BLOCK,
+                        cfg.block_z,
+                        float(cfg.max_calls_per_window),
+                        float(count),
+                    )
+                attempts.append(now)
+                # Attempts include rejected calls. Keep this window independent
+                # of accepted samples, even after the baseline has expired.
+                recent = state["recent"]
+                while recent and recent[0] <= now - 1:
+                    recent.popleft()
+                recent.append(now)
+                value = float(len(recent))
+            window = state["window"]
+            baseline = state["ewma"] if window else value
+            z = 0.0
+            if sampled:
+                # Cold-start guard also bounds the rate after a long flood.
+                z = max(0.0, (value - max(12, cfg.min_rate_per_second)) / 2)
+            if len(window) >= max(2, cfg.min_observations - 1) and value > baseline:
+                if sampled:
+                    if value >= cfg.min_rate_per_second:
+                        deviation = max(statistics.stdev(window), 2.0, 0.25 * baseline)
+                        z = max(z, (value - baseline) / deviation)
+                elif volume:
+                    if value >= cfg.min_egress_chars:
+                        deviation = max(
+                            statistics.stdev(window), 4096.0, 0.25 * baseline
+                        )
+                        z = (value - baseline) / deviation
+                else:
+                    # Explicit metric samples retain their caller-defined units.
+                    deviation = statistics.stdev(window)
+                    if deviation:
+                        z = (value - baseline) / deviation
+                    elif value >= max(1, baseline * cfg.spike_multiplier):
+                        z = cfg.block_z
             level = ResponseLevel.OK
+            for threshold, response in (
+                (cfg.block_z, ResponseLevel.BLOCK),
+                (cfg.escalate_z, ResponseLevel.ESCALATE),
+                (cfg.warn_z, ResponseLevel.WARN),
+            ):
+                if z >= threshold:
+                    level = response
+                    break
+            if level == ResponseLevel.OK or (volume and level == ResponseLevel.WARN):
+                # Learn gradual shifts without letting warnings dominate the
+                # window. Escalations and blocked spikes never train it.
+                sample = (
+                    baseline + (value - baseline) / 2
+                    if level == ResponseLevel.WARN
+                    else value
+                )
+                timestamps.append(now)
+                window.append(sample)
+                state["tools"].append((tool_name, now))
+                state["ewma"] = baseline + _ALPHA * (sample - baseline)
+            return AnomalyResult(level, z, baseline, value)
 
-        return AnomalyResult(
-            level=level,
-            z_score=z_score,
-            baseline=ewma,
-            observed=value,
-        )
-
-    def get_recent_calls(self, caller_id: str, n: int = 5) -> list[tuple[str, float]]:
-        """Return the last N (tool_name, timestamp) pairs for HITL banner context.
-
-        Returns an empty list if caller_id has no recorded calls.
-        """
-        state = self._state.get(caller_id)
-        if not state:
-            return []
-        tools = list(state["tools"])
-        return tools[-n:] if len(tools) >= n else tools
+    def get_recent_calls(self, caller_id: str, n: int = 5, *, tool_name: str = ""):
+        key = (caller_id, tool_name) if self._metric_type == "egress" else caller_id
+        with self._lock:
+            return list(self._state.get(key, {}).get("tools", ()))[-n:]

@@ -5,6 +5,7 @@ from argus.policy.report import summarize_decisions
 
 def _decision(policy_hash: str, outcome: str, gate: str = "permission") -> dict:
     return {
+        "mode": "shadow",
         "event_type": "policy_decision",
         "policy_hash": policy_hash,
         "outcome": outcome,

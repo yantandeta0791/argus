@@ -14,6 +14,8 @@ import socket
 import subprocess
 import sys
 import time
+import tempfile
+import warnings
 from typing import Self
 
 from argus.security.exceptions import AuditUnavailableError
@@ -39,25 +41,58 @@ class AuditDaemon:
 
     def start(self) -> None:
         """Spawn the audit log process and block until the socket is connectable."""
-        self._proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "argus.security.audit.log_process",
-                self._socket_path,
-                self._log_path,
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+        if os.path.exists(self._socket_path):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                try:
+                    probe.connect(self._socket_path)
+                except (ConnectionRefusedError, FileNotFoundError):
+                    pass
+                else:
+                    raise AuditUnavailableError(
+                        "An audit writer already owns this socket"
+                    )
+        with tempfile.TemporaryFile() as errors:
+            self._proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-u",
+                    "-m",
+                    "argus.security.audit.log_process",
+                    self._socket_path,
+                    self._log_path,
+                    "--watch-stdin",
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=errors,
+            )
+            try:
+                self._wait_for_socket_ready()
+                if errors.tell():
+                    warnings.warn(
+                        self._diagnostic(errors), RuntimeWarning, stacklevel=2
+                    )
+            except Exception as exc:
+                self.stop()
+                raise AuditUnavailableError(
+                    f"{exc}: {self._diagnostic(errors)}"
+                ) from None
+
+    @staticmethod
+    def _diagnostic(errors):
+        size = errors.seek(0, os.SEEK_END)
+        errors.seek(max(0, size - 4096))
+        return (
+            errors.read(4096).decode(errors="replace").strip()
+            or "Audit writer produced no stderr before shutdown"
         )
-        self._wait_for_socket_ready()
 
     def stop(self) -> None:
         """Terminate the audit process. Idempotent — safe to call multiple times."""
         if self._proc is None:
             return
         try:
-            self._proc.terminate()
+            self._proc.stdin.close()
             self._proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             self._proc.kill()
@@ -66,11 +101,6 @@ class AuditDaemon:
             pass  # already dead
         finally:
             self._proc = None
-            # Clean up stale socket file
-            try:
-                os.unlink(self._socket_path)
-            except FileNotFoundError:
-                pass
 
     def is_alive(self) -> bool:
         """Return True if the subprocess is still running."""
@@ -116,12 +146,11 @@ class AuditDaemon:
                     f"before socket was ready at {self._socket_path}"
                 )
             try:
-                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                sock.connect(self._socket_path)
-                sock.close()
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.connect(self._socket_path)
                 return
             except (ConnectionRefusedError, FileNotFoundError, OSError):
-                time.sleep(0.05)
+                time.sleep(0.01)
         raise AuditUnavailableError(
             f"Audit socket not ready after {self._timeout_s}s at {self._socket_path}"
         )

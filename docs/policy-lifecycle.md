@@ -1,61 +1,7 @@
-# Policy Lifecycle (v0.6)
+# Policy identity
 
-Every Argus security decision is now traceable to the exact policy that
-produced it. This page describes the policy metadata stamp, its audit
-semantics, and the recommended operational lifecycle.
+`policy.name` and `policy.version` label the policy for operators. The YAML loader computes `policy_hash` over canonical, sorted JSON for policy-relevant configuration, including spend settings. It includes the sorted, unique caller ID and role pairs while excluding bearer token strings, model selection, telemetry and the caller-supplied `policy.hash`. Rotating a bearer token for an unchanged principal leaves the digest stable, including while both tokens are active. The digest identifies the supplied policy document before environment expansion. Record the effective environment, selected spend profile and deployed code version separately.
 
-## The stamp
+Gateway audit records include UTC `timestamp`, `invocation_id`, `gate`, `outcome`, `policy_metadata`, role, tool, caller, depth and provenance. The flat policy fields remain available for older readers. Events from one invocation share an ID. Raw SDK configurations can supply their own metadata.
 
-Declare a policy identity in `argus.yaml`:
-
-```yaml
-policy:
-  name: prod-baseline
-  version: "1.2.0"
-  approved_by: security-team
-  change_ticket: CHG-4821
-```
-
-The gateway computes a **sha256 hash of the entire effective config** and
-stamps every `tool_call_pre` audit event with:
-
-```json
-{
-  "policy_name": "prod-baseline",
-  "policy_version": "1.2.0",
-  "policy_approved_by": "security-team",
-  "policy_change_ticket": "CHG-4821",
-  "policy_hash": "b64c455f6937…"
-}
-```
-
-The `policy_hash` covers *everything* — rules, egress lists, provenance
-requirements, spend caps — not just the declared name/version. Two configs
-that differ in any enforced behavior produce different hashes, even when
-their version strings match. That makes the hash the authoritative identity;
-the human-readable fields are for people.
-
-No `policy:` section → no stamp → audit events look exactly like v0.5.
-
-## Why this matters
-
-Combined with the hash-chained audit log, you can now answer, with evidence:
-
-- *Which policy version blocked this call?* — read it off the event.
-- *Was this run governed by the approved config?* — compare `policy_hash`
-  against the hash recorded at deploy time.
-- *Did someone change the policy mid-stream?* — hashes change; the chain
-  shows exactly where.
-
-## Recommended lifecycle
-
-1. **Author** policy changes in git (`argus.yaml` is code — review it like code).
-2. **Record** the expected `policy_hash` at deploy time (CI prints it; store it).
-3. **Verify** in production: sample audit events, confirm the running hash
-   matches the deployed artifact.
-4. **Rollback** = redeploy the previous config file; the hash change is
-   self-documenting in every subsequent audit line.
-
-Shadow/dry-run mode (run new policy, log would-be decisions without
-enforcing) remains future work — tracked for v0.7 alongside OPA bundle
-interoperability.
+Validate before rollout, record the approved digest outside the runtime and compare it with fresh audit records. [Verify the chain](security-model.md) and independently protect the last digest. A digest alone does not authenticate a configuration.

@@ -27,6 +27,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from argus.observability.otel import FileSpanExporter, OtelEmitter
 from argus.observability.security_stream import SecurityEventWriter
 from argus.observability.trace import TraceEvent, TraceWriter
+from argus.security.redactor import SecretRedactor
 
 
 @dataclass
@@ -53,6 +54,7 @@ class ObservabilityManager:
 
     def __init__(self, config: ObsConfig) -> None:
         self._config = config
+        self._redactor = SecretRedactor()
         self._run_id = str(uuid.uuid4())
 
         if not config.enabled:
@@ -133,7 +135,9 @@ class ObservabilityManager:
                             "tool": tool_name,
                             "success": error is None,
                             "duration_ms": duration_ms,
-                            "error": str(error) if error is not None else None,
+                            "error": self._redactor.redact(str(error))
+                            if error is not None
+                            else None,
                         },
                     )
                 )
@@ -221,7 +225,9 @@ class ObservabilityManager:
                         "total_cost_usd": total_cost,
                         "cost_breakdown": normalized,
                         "duration_ms": 0.0,  # caller may override if needed
-                        "error": getattr(result, "error", None),
+                        "error": self._redactor.redact(str(result.error))
+                        if getattr(result, "error", None) is not None
+                        else None,
                     },
                 )
             )

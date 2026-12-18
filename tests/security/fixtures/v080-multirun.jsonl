@@ -1,0 +1,4 @@
+{"agent_role":"analyst","event_type":"tool_call_pre","prev_hash":"0000000000000000000000000000000000000000000000000000000000000000","run":0,"tool_name":"read"}
+{"agent_role":"analyst","event_type":"tool_call_post","prev_hash":"6286a20f886025ba16de83beeae7c1cac29bee657cd113266fc352a2bed373eb","run":0,"tool_name":"read"}
+{"agent_role":"analyst","event_type":"tool_call_pre","prev_hash":"0000000000000000000000000000000000000000000000000000000000000000","run":1,"tool_name":"read"}
+{"agent_role":"analyst","event_type":"tool_call_post","prev_hash":"b0e34e99198ab5fcc5cbc9b69e3bbdc56b1ff00b3faa54195e3a9746a7db662a","run":1,"tool_name":"read"}
